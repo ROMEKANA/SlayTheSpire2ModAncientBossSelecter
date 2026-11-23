@@ -17,7 +17,6 @@ public sealed record LobbyEnvelope(LobbyDraft Draft, string Digest);
 public static class MultiplayerContract
 {
     public const int Protocol = 1;
-    public const int MaxPlayers = 4;
     public const string Version = "SelectMOD/0.6.0/fixed-v1";
     public static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     public static string CatalogDigest()

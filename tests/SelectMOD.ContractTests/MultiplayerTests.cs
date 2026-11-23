@@ -54,7 +54,7 @@ internal static class MultiplayerTests
         var targetBoss = options[0].Bosses.First(b => !options[0].Act.AllBossEncounters.Any(original => original.Id == b.Id)); var targetAncient = options[0].Ancients.Last();
         var originalSolo = EncounterDraft.Get(0);
         EncounterDraft.Set(0, true, EncounterCatalog.Key(targetBoss));
-        for (var count = 2; count <= 4; count++)
+        for (var count = 2; count <= 5; count++)
         {
             var host = Lobby(NetGameType.Host, count); var clients = Enumerable.Range(1, count - 1).Select(_ => Lobby(NetGameType.Client, count)).ToArray();
             if (count == 3)
@@ -119,7 +119,7 @@ internal static class MultiplayerTests
             MultiplayerSelection.Edit(host, 2, true, EncounterCatalog.Key(targetBoss), second: true);
             var final = Wire(host.Modifiers);
             // Exercise the custom screen's native modifier edit and final packet.
-            if (count == 4)
+            if (count >= 4)
             {
                 hostFlame.Press();
                 host.SetModifiers([new MegaCrit.Sts2.Core.Models.Events.FixtureRewardModifier()]);
@@ -138,8 +138,8 @@ internal static class MultiplayerTests
             };
             host.BeginRunForAllPlayers("seed", host.IsCustom ? host.Modifiers.ToList() : []);
             Check(states.Count == count && states.All(s => s.IsCustomGame == host.IsCustom), "start lost normal/custom classification");
-            Check(states.All(s => s.Modifiers.OfType<MegaCrit.Sts2.Core.Models.Events.FixtureRewardModifier>().Count() == (count == 4 ? 1 : 0)), "native custom modifier lost or introduced");
-            if (count == 4)
+            Check(states.All(s => s.Modifiers.OfType<MegaCrit.Sts2.Core.Models.Events.FixtureRewardModifier>().Count() == (count >= 4 ? 1 : 0)), "native custom modifier lost or introduced");
+            if (count >= 4)
                 Check(states.All(s => s.Modifiers.OfType<SelectAscensionSettings>().Single().Snapshot.Mask == (AscensionSettings.All ^ 8)),
                     "native custom modifier edit discarded the independent ascension mask");
             Check(states.All(s => s.Acts[0].GetRoomsDebug().Boss.Id == targetBoss.Id && s.Acts[0].GetRoomsDebug().Ancient.Id == targetAncient.Id), "peers did not use host choices");
@@ -243,10 +243,10 @@ internal static class MultiplayerTests
         Check(!receiver.Ready, "invalid incoming message didn't unready guest");
         receiver.HandleLobbyBeginRunMessage(new() { modifiers = [], playersInLobby = [1, 2], seed = "seed" }, 1);
         Check(receiver.Starts == 0, "failed validation still started");
-        var tooMany = Lobby(NetGameType.Host, 5); tooMany.AddLocalHostPlayer(); tooMany.Ready = true;
-        tooMany.BeginRunForAllPlayers("seed", tooMany.Modifiers.ToList());
-        Check(tooMany.Starts == 0 && !tooMany.Ready, "unsupported player count started");
-        invalidHost.CleanUp(false); receiver.CleanUp(false); tooMany.CleanUp(false);
+        var singlePlayerLobby = Lobby(NetGameType.Host, 1); singlePlayerLobby.AddLocalHostPlayer(); singlePlayerLobby.Ready = true;
+        singlePlayerLobby.BeginRunForAllPlayers("seed", singlePlayerLobby.Modifiers.ToList());
+        Check(singlePlayerLobby.Starts == 0 && !singlePlayerLobby.Ready, "multiplayer started with only one player");
+        invalidHost.CleanUp(false); receiver.CleanUp(false); singlePlayerLobby.CleanUp(false);
         var clampedHost = Lobby(NetGameType.Host); clampedHost.AddLocalHostPlayer();
         clampedHost.Ascension = 2; clampedHost.Ready = true;
         clampedHost.BeginRunForAllPlayers("seed", clampedHost.Modifiers.ToList());

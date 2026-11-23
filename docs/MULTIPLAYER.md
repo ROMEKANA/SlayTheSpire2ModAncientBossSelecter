@@ -1,10 +1,10 @@
-# SelectMOD multiplayer beta (0.6.0)
+# SelectMOD multiplayer beta
 
 ## Delivery boundary
 
-Implemented for Standard **custom** multiplayer lobbies with 2–4 players, matching SelectMOD/game/content-mod installations. Solo remains supported. There is no new socket, custom numeric message registration, BaseLib dependency or global mod-state override. Cumulative ascension is preserved; independent ascension remains disabled.
+Implemented for Standard multiplayer lobbies with at least two players and matching SelectMOD/game/content-mod installations. SelectMOD uses the lobby capacity set by the game. Solo remains supported. There is no new socket, custom numeric message registration, BaseLib dependency or global mod-state override. The host can select individual effects within the lobby’s cumulative ascension level.
 
-Live rejoin and host migration are outside this beta. A selected active run rejects GetRejoinMessage; finish/quit together and reopen the saved multiplayer run with the original party. Resume requires all saved participants present. Selected replay remains blocked. Ordinary multiplayer lobbies, daily/Blitz/Dread, larger parties and arbitrary content-mod combinations are not certified.
+Live rejoin and host migration are outside this beta. A selected active run rejects GetRejoinMessage; finish/quit together and reopen the saved multiplayer run with the original party. Resume requires all saved participants present. Selected replay remains blocked. Real-game testing of larger parties and arbitrary content-mod combinations remains pending.
 
 Actual game references and Steam/ENet instances are unavailable in Cloud. This is an implementation and independent validation result, **not** real multiplayer acceptance. The owner's 0.5.0 success report is solo evidence only.
 
@@ -64,7 +64,7 @@ Export one selectmod-probe.txt per peer. Compare-MultiplayerReports.ps1 checks l
 
 ## Independent checks and remaining acceptance
 
-182 assertions link production patches to independently written game/Godot contracts with test-only Harmony. They include 2/3/4-peer sessions, host-only editing, read-only guest UI, changed local defaults, lost previews, stale/spoofed/duplicate messages, frozen payloads, invalid schemas/digests/catalogs, native ascension clamps, cumulative A10/RNG behavior, actual fixed results, complete-party resume, saved tampering, no reroll, cleanup and delayed-failure isolation. Two additional .NET peer processes rebuild an independent fixture catalog, deserialize a JSON envelope without previews and agree with the fixture host on snapshot/plan/context/RNG count. These child processes do not use game packets, real SavedProperties, network sockets or game executables.
+Contract tests link production patches to independently written game/Godot contracts with test-only Harmony. They include sessions with two through five peers, host-only editing, read-only guest UI, changed local defaults, lost previews, stale/spoofed/duplicate messages, frozen payloads, invalid schemas/digests/catalogs, native ascension clamps, cumulative A10/RNG behavior, actual fixed results, complete-party resume, saved tampering, no reroll, cleanup and delayed-failure isolation. Two additional .NET peer processes rebuild an independent fixture catalog, deserialize a JSON envelope without previews and agree with the fixture host on snapshot/plan/context/RNG count. These child processes do not use game packets, real SavedProperties, network sockets or game executables.
 
 Public GodotSharp 4.5.1 compilation checks UI API calls with independent game types. PowerShell installer/export/comparison checks run on synthetic files/tools. Actual bundled-game compilation, Steam/ENet and graphical acceptance remain separate.
 
@@ -74,7 +74,7 @@ Public GodotSharp 4.5.1 compilation checks UI API calls with independent game ty
 | Different local defaults / guest panel disabled | Host snapshot remains effective; guest's subsequent solo preferences unchanged |
 | Change standard modifiers / ascension / local character | SelectMOD snapshot retained; host must ready after edits; same effective A level |
 | Join/leave before start | Latest whole snapshot/roster; no stale start or session reuse |
-| Three and four players | Every peer's snapshot/context/plan agrees and gameplay progresses |
+| Three or more players | Every peer's snapshot/context/plan agrees and gameplay progresses |
 | A10 and cross-Act targets | Distinct second boss, actual encounter/reward progression; no divergence |
 | Neow | Normal rewards remain available alongside own storage settings; foreign reward modifiers preserved |
 | Save/quit/restart with all original participants | Saved choices/results win over new preferences; no reroll or repeated initial effects |

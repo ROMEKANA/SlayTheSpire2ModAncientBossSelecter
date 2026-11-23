@@ -170,7 +170,7 @@ public static class MultiplayerSelection
             models = models.Append(Marker(envelope)).ToList();
         var model = models.OfType<SelectLobbySettings>().SingleOrDefault();
         if (model == null || model.Read().Digest != envelope.Digest) throw new InvalidOperationException("SelectMOD: 開始時のホスト設定が一致しません。");
-        if (lobby.Players.Count is < 2 or > MultiplayerContract.MaxPlayers) throw new InvalidOperationException("SelectMOD: この試験版のマルチは2～4人用です。");
+        if (lobby.Players.Count < 2) throw new InvalidOperationException("SelectMOD: マルチの開始には2人以上必要です。");
         ReadSnapshot(models);
         model.Freeze(); session.Starting = true; Notify(lobby);
         ModEntry.WriteLog($"MP_START_FROZEN revision={envelope.Draft.Revision} digest={envelope.Digest} players={lobby.Players.Count}");

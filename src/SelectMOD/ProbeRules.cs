@@ -9,7 +9,7 @@ public static class ProbeRules
         var ascensions = models.OfType<SelectAscensionSettings>().ToArray();
         if (ascensions.Length > 0)
         {
-            if (!ModEntry.IsActive || ascensions.Length != 1 || mode != GameMode.Standard || players is < 1 or > 4)
+            if (!ModEntry.IsActive || ascensions.Length != 1 || mode != GameMode.Standard || players < 1)
                 throw new InvalidOperationException("SelectMOD: 個別アセンションのモード／人数／件数が不正です。");
             ascensions[0].Snapshot.Validate();
         }
@@ -19,7 +19,7 @@ public static class ProbeRules
         if (probes.Length == 0 && encounters.Length == 0) return;
         if (!ModEntry.IsActive) throw new InvalidOperationException("SelectMODは初期化されていません。");
         if (probes.Length > 1 || encounters.Length > 1) throw new InvalidOperationException("SelectMOD: 設定が重複しています。");
-        if ((!isCustom && probes.Length != 0) || mode != GameMode.Standard || players < 1 || players > MultiplayerContract.MaxPlayers || (probes.Length != 0 && players != 1)) throw new InvalidOperationException("SelectMOD: 選択設定とランのモードまたは人数が一致しません。");
+        if ((!isCustom && probes.Length != 0) || mode != GameMode.Standard || players < 1 || (probes.Length != 0 && players != 1)) throw new InvalidOperationException("SelectMOD: 選択設定とランのモードまたは人数が一致しません。");
         if (probes.Length == 1) probes[0].Snapshot.Validate();
         if (encounters.Length == 1)
         {

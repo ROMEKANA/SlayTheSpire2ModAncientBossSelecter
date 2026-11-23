@@ -72,7 +72,7 @@ internal static class MultiplayerReceiveStartPatch
         {
             if (__instance.GameMode != GameMode.Standard) return true;
             if (!MultiplayerSelection.IsHostSender(__instance, __1)) { ModEntry.WriteLog("MP_IGNORED unauthorized start sender"); return false; }
-            if (__0.playersInLobby?.Count is not (>= 2 and <= MultiplayerContract.MaxPlayers)) throw new InvalidOperationException("SelectMOD: マルチ参加者数が対応範囲外です。");
+            if (__0.playersInLobby?.Count is not (>= 2)) throw new InvalidOperationException("SelectMOD: マルチの開始には2人以上必要です。");
             var ownIds = new[] { ModelDb.GetId<SelectLobbySettings>(), ModelDb.GetId<SelectEncounterSettings>(), ModelDb.GetId<SelectSettingsProbe>(), ModelDb.GetId<SelectAscensionSettings>() };
             return MultiplayerSelection.Accept(__instance, __0.modifiers.Where(m => ownIds.Contains(m.Id)).Select(ModifierModel.FromSerializable), true);
         }
@@ -100,7 +100,7 @@ internal static class MultiplayerStartPatch
                 __4 = __4.Where(m => m is not SelectLobbySettings).ToArray();
                 return;
             }
-            if (!ModEntry.IsActive || !__2 || __0.Count != __1.Players.Count || __0.Count is < 2 or > MultiplayerContract.MaxPlayers)
+            if (!ModEntry.IsActive || !__2 || __0.Count != __1.Players.Count || __0.Count < 2)
                 throw new InvalidOperationException("SelectMOD: 未対応のマルチ開始条件です。");
             __4 = MultiplayerSelection.Bind(__1, __3, __4, __0.Count, out __6, out __state);
             var context = MultiplayerContract.Hash(EncounterRules.Encode(new { Seed = __5, Ascension = __6, Custom = __1.IsCustom, Players = __0.Select(p => p.NetId).ToArray(), Acts = __3.Select(EncounterCatalog.Key).ToArray() }));

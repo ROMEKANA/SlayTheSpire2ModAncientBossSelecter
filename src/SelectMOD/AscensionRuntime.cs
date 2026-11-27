@@ -159,7 +159,7 @@ internal static class AscensionCleanupPatch
 [HarmonyPatch]
 internal static class AscensionSetupPatch
 {
-    private static IEnumerable<System.Reflection.MethodBase> TargetMethods() =>
+    internal static IEnumerable<System.Reflection.MethodBase> TargetMethods() =>
         new[] { nameof(RunManager.SetUpNewSingleplayer), nameof(RunManager.SetUpNewMultiplayer) }
         .Select(name => AccessTools.Method(typeof(RunManager), name));
 
@@ -181,7 +181,7 @@ internal static class AscensionSetupPatch
 [HarmonyPatch]
 internal static class AscensionLoadFailurePatch
 {
-    private static IEnumerable<System.Reflection.MethodBase> TargetMethods() =>
+    internal static IEnumerable<System.Reflection.MethodBase> TargetMethods() =>
         new[] { nameof(RunManager.SetUpSavedSingleplayer), nameof(RunManager.SetUpSavedMultiplayer) }
         .Select(name => AccessTools.Method(typeof(RunManager), name));
 

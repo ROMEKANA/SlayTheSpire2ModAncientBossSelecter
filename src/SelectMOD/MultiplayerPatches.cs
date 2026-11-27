@@ -121,7 +121,7 @@ internal static class MultiplayerStartPatch
 [HarmonyPatch]
 internal static class MultiplayerScreenLifecyclePatch
 {
-    private static IEnumerable<MethodBase> TargetMethods()
+    internal static IEnumerable<MethodBase> TargetMethods()
     {
         foreach (var name in new[] { "MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect.NCharacterSelectScreen", "MegaCrit.Sts2.Core.Nodes.Screens.CustomRun.NCustomRunScreen" })
         {

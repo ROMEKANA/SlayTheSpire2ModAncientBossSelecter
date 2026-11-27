@@ -118,3 +118,31 @@ function Get-SelectModGameAssembly {
     if ($candidates.Count -ne 1) { throw "Expected one game sts2.dll; found $($candidates.Count). Check game layout and paths file." }
     $candidates[0]
 }
+
+function Build-SelectModRelease {
+    param([Parameter(Mandatory)][string]$GameDataDir, [switch]$BaseLib)
+    $repo = Split-Path $PSScriptRoot -Parent
+    # Fingerprints only detect reference files being replaced during this operation.
+    $snapshot = @{}
+    foreach ($name in @('sts2.dll', '0Harmony.dll', 'GodotSharp.dll')) {
+        $file = Join-Path $GameDataDir $name
+        if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing game-owned reference: $name" }
+        $snapshot[$name] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+    }
+    & (Join-Path $PSScriptRoot 'Build.ps1') -GameDataDir $GameDataDir -BaseLib:$BaseLib
+    $output = if ($BaseLib) { 'bin/BaseLib/Release' } else { 'bin/Release' }
+    $mod = Join-Path $repo "src/SelectMOD/$output/net9.0/SelectMOD.dll"
+    Push-Location $repo
+    try {
+        Invoke-SelectModUtf8 {
+            & dotnet run --project (Join-Path $repo 'tools/SelectMOD.GameCheck') -c Release -- $GameDataDir $mod |
+                Tee-Object -FilePath (Join-Path $repo 'local/game-contract-output.txt')
+            if ($LASTEXITCODE -ne 0) { throw 'Game compatibility check failed. See local/game-contract-output.txt.' }
+        }
+    } finally { Pop-Location }
+    foreach ($name in $snapshot.Keys) {
+        if ((Get-FileHash -LiteralPath (Join-Path $GameDataDir $name) -Algorithm SHA256).Hash -ne $snapshot[$name]) {
+            throw "Game reference changed during build or compatibility check: $name. Retry after the game finishes updating."
+        }
+    }
+}

@@ -10,7 +10,7 @@ function Expect-SetupFailure([scriptblock]$action, [string]$pattern) {
 }
 try {
     Copy-Item -LiteralPath (Join-Path $repo 'scripts') -Destination (Join-Path $fixture 'scripts') -Recurse
-    New-Item -ItemType Directory -Path (Join-Path $fixture 'compatibility'), (Join-Path $fixture 'src/SelectMOD'), (Join-Path $fixture 'tests/SelectMOD.ContractTests') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $fixture 'src/SelectMOD'), (Join-Path $fixture 'tests/SelectMOD.ContractTests') -Force | Out-Null
     [IO.File]::WriteAllText((Join-Path $fixture 'src/SelectMOD/SelectMOD.csproj'), '<Project />')
     Copy-Item (Join-Path $repo 'src/SelectMOD/SelectMOD.json') (Join-Path $fixture 'src/SelectMOD/SelectMOD.json')
     $game = Join-Path $fixture 'game with spaces'
@@ -18,12 +18,9 @@ try {
     $configDir = Join-Path $fixture 'config'
     $save = Join-Path $fixture 'untouched-save'
     New-Item -ItemType Directory -Path $data -Force | Out-Null
-    $hashes = @{}
     foreach ($name in @('sts2.dll', '0Harmony.dll', 'GodotSharp.dll')) {
         [IO.File]::WriteAllText((Join-Path $data $name), 'fixture reference')
-        $hashes[$name] = (Get-FileHash (Join-Path $data $name)).Hash
     }
-    @{ Assemblies = $hashes } | ConvertTo-Json | Set-Content (Join-Path $fixture 'compatibility/reviewed-builds.json')
     $paths = Join-Path $fixture 'paths.txt'
     [IO.File]::WriteAllLines($paths, [string[]]@($game, $save, $configDir))
     $originalPaths = [IO.File]::ReadAllText($paths)
@@ -31,8 +28,14 @@ try {
     $global:selectModSetupFixture = $fixture
     $global:selectModBuildFails = $false
     $global:selectModCopyFails = $false
+    $global:selectModContractFails = $false
     function global:dotnet {
         if ($args[0] -eq '--version') { '9.0.321'; $global:LASTEXITCODE = 0; return }
+        if ($args -like '*SelectMOD.GameCheck' -and $global:selectModContractFails) {
+            'GAME_CONTRACTS_FAILED fixture route changed'
+            $global:LASTEXITCODE = 18
+            return
+        }
         if ($args[0] -eq 'build') {
             if ($global:selectModBuildFails) { $global:LASTEXITCODE = 17; return }
             $out = Join-Path $global:selectModSetupFixture 'src/SelectMOD/bin/Release/net9.0'
@@ -87,9 +90,13 @@ try {
     Assert-Setup ([IO.File]::ReadAllText($config) -eq $beforeConfig) 'Failed install changed config'
     Assert-Setup ((Get-FileHash (Join-Path $install 'SelectMOD.dll')).Hash -eq $beforeDll) 'Failed install did not restore old release'
     Assert-Setup (@(Get-ChildItem $configDir -Directory -Filter 'failed-install-*').Count -eq 1) 'Partial failure not retained'
-    [IO.File]::AppendAllText((Join-Path $data 'sts2.dll'), 'unknown version')
-    Expect-SetupFailure { & $setup -PathsFile $paths } 'Unreviewed game reference'
-    Assert-Setup ([IO.File]::ReadAllText($config) -eq $beforeConfig) 'Unknown game changed config'
+    [IO.File]::AppendAllText((Join-Path $data 'sts2.dll'), 'different file hash')
+    & $setup -PathsFile $paths
+    Assert-Setup ([IO.File]::ReadAllText($config) -eq $beforeConfig) 'Hash change reset settings'
+    $global:selectModContractFails = $true
+    Expect-SetupFailure { & $setup -PathsFile $paths -ProbeValue 12 } 'Game compatibility check failed'
+    Assert-Setup ([IO.File]::ReadAllText($config) -eq $beforeConfig) 'Failed game compatibility check changed config'
+    Assert-Setup ((Get-FileHash (Join-Path $install 'SelectMOD.dll')).Hash -eq $beforeDll) 'Failed game compatibility check changed install'
     Assert-Setup (!(Test-Path $save)) 'Setup touched real-save path'
     Assert-Setup ([IO.File]::ReadAllText($paths) -eq $originalPaths) 'Paths file changed'
     & (Join-Path $fixture 'scripts/Export-ProbeReport.ps1') -PathsFile $paths -NoOpen
@@ -105,7 +112,7 @@ try {
     & (Join-Path $fixture 'scripts/Disable.ps1') -PathsFile $paths
     Assert-Setup (!(Test-Path $install)) 'Disable left MOD under loader tree'
     Assert-Setup ([IO.File]::ReadAllText($config) -eq $beforeConfig) 'Disable changed config'
-    Write-Host 'PASS: setup first install, custom paths, dialog migration/retention and retired-setting preservation, preference retention, update backup, failed build, install rollback, unknown-build refusal and save isolation (fixtures only).'
+    Write-Host 'PASS: setup first install, custom paths, dialog migration/retention and retired-setting preservation, preference retention, update backup, failed build, install rollback, accepting new hashes and stopping on game contract failure and save isolation (fixtures only).'
 } finally {
     Remove-Item Function:/dotnet -ErrorAction SilentlyContinue
     Remove-Item Function:/Copy-Item -ErrorAction SilentlyContinue

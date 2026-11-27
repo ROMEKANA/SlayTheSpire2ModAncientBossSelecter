@@ -13,7 +13,6 @@
     <Reference Include="sts2"><HintPath>$(GameAssemblyPath)</HintPath><Private>false</Private></Reference>
     <Reference Include="0Harmony"><HintPath>$(HarmonyAssemblyPath)</HintPath><Private>false</Private></Reference>
     <Reference Include="GodotSharp"><HintPath>$(GodotAssemblyPath)</HintPath><Private>false</Private></Reference>
-    <EmbeddedResource Include="../../compatibility/reviewed-builds.json" LogicalName="SelectMOD.reviewed-builds.json" />
   </ItemGroup>
   <Target Name="ValidateReferences" BeforeTargets="ResolveAssemblyReferences">
     <Error Condition="!Exists('$(GameAssemblyPath)') or !Exists('$(HarmonyAssemblyPath)') or !Exists('$(GodotAssemblyPath)')" Text="Set GameDataDir to actual game-owned references. Fixtures are not production references." />

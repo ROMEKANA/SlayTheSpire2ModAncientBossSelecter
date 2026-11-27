@@ -14,20 +14,12 @@ $trace = [Collections.Generic.List[string]]::new()
 try {
     $paths = Get-SelectModPaths -PathsFile $PathsFile
     $data = Split-Path (Get-SelectModGameAssembly -Game $paths.Game) -Parent
-    $policy = Get-Content -LiteralPath (Join-Path $repo 'compatibility/reviewed-builds.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    foreach ($entry in $policy.Assemblies.PSObject.Properties) {
-        if ((Get-FileHash -LiteralPath (Join-Path $data $entry.Name) -Algorithm SHA256).Hash -ne $entry.Value) {
-            throw "Unreviewed game reference: $($entry.Name). Existing Workshop workspace retained."
-        }
-    }
     Invoke-SelectModUtf8 {
         & dotnet run --project (Join-Path $repo 'tests/SelectMOD.ContractTests') -c Release | Tee-Object -FilePath (Join-Path $local 'contract-output.txt')
         if ($LASTEXITCODE -ne 0) { throw 'Independent contract tests failed. Workspace retained.' }
     }
-    & (Join-Path $PSScriptRoot 'Build.ps1') -GameDataDir $data
-    foreach ($entry in $policy.Assemblies.PSObject.Properties) {
-        if ((Get-FileHash -LiteralPath (Join-Path $data $entry.Name) -Algorithm SHA256).Hash -ne $entry.Value) { throw 'Game reference changed during build.' }
-    }
+    Build-SelectModRelease -GameDataDir $data
+    $trace.Add('ACTUAL_REFERENCE_BUILD_AND_GAME_CONTRACTS_PASSED')
     $manifestPath = Join-Path $repo 'src/SelectMOD/SelectMOD.json'
     $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($manifest.id -ne 'SelectMOD' -or $manifest.version -ne '0.11.2' -or !$manifest.has_dll -or $manifest.has_pck) { throw 'Unexpected 0.11.2 payload manifest.' }
@@ -36,6 +28,7 @@ try {
     # Explicit allowlist: never copy an installed mod folder, paths, saves, logs or game DLLs.
     Copy-Item -LiteralPath (Join-Path $repo 'src/SelectMOD/bin/Release/net9.0/SelectMOD.dll') -Destination $content
     Copy-Item -LiteralPath $manifestPath -Destination $content
+    # The uploader maps omitted minBranch/maxBranch to empty Steam version bounds.
     $metadata = [ordered]@{
         title = [IO.File]::ReadAllText((Join-Path $repo 'workshop/title.txt')).Trim()
         description = [IO.File]::ReadAllText((Join-Path $repo 'workshop/description.txt'))

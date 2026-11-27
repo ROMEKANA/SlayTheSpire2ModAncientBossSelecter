@@ -10,7 +10,7 @@ namespace SelectMOD;
 [HarmonyPatch]
 internal static class NeowRewardPatch
 {
-    private static MethodBase TargetMethod() => AccessTools.DeclaredMethod(typeof(Neow), "GenerateInitialOptions", Type.EmptyTypes)
+    internal static MethodBase TargetMethod() => AccessTools.DeclaredMethod(typeof(Neow), "GenerateInitialOptions", Type.EmptyTypes)
         ?? throw new MissingMethodException("Neow.GenerateInitialOptions");
     private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
     {
@@ -21,9 +21,7 @@ internal static class NeowRewardPatch
         {
             code.Add(instruction);
             if ((instruction.opcode == OpCodes.Call || instruction.opcode == OpCodes.Callvirt) &&
-                instruction.operand is MethodInfo getter && getter.Name == "get_Modifiers" &&
-                getter.ReturnType == typeof(IReadOnlyList<ModifierModel>) &&
-                getter.DeclaringType?.IsAssignableFrom(typeof(RunState)) == true)
+                instruction.operand is MethodInfo getter && IsRunModifiersGetter(getter))
             {
                 // Preserve the actual getter and receiver (RunState or its
                 // interface). Transform only its returned list in this method;
@@ -36,6 +34,11 @@ internal static class NeowRewardPatch
         ModEntry.WriteLog($"NEOW_REWARD_PATCH modifier reads={matched}");
         return code;
     }
+    internal static bool IsRunModifiersGetter(MethodInfo getter) =>
+        !getter.IsStatic && getter.Name == "get_Modifiers" &&
+        getter.ReturnType == typeof(IReadOnlyList<ModifierModel>) &&
+        getter.DeclaringType?.IsAssignableFrom(typeof(RunState)) == true;
+
     internal static IReadOnlyList<ModifierModel> RewardModifiers(IReadOnlyList<ModifierModel> modifiers)
     {
         if (!ModEntry.IsActive || !modifiers.Any(IsStorageOnly)) return modifiers;

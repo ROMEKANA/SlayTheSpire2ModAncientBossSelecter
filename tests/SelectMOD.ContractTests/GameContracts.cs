@@ -33,6 +33,7 @@ namespace MegaCrit.Sts2.Core.Models
         protected virtual void AfterRunLoaded(RunState state) { }
         public void OnRunCreated(RunState state) => AfterRunCreated(state);
         public void OnRunLoaded(RunState state) => AfterRunLoaded(state);
+        public SerializedModifier ToSerializable() => new() { Id = Id, Value = this };
         public static ModifierModel FromSerializable(SerializedModifier saved) => saved.Value;
     }
     public class EncounterModel : AbstractModel { public MegaCrit.Sts2.Core.Localization.LocString Title => new("fixture", Id.Entry); }
@@ -44,11 +45,21 @@ namespace MegaCrit.Sts2.Core.Models
 
         public List<EncounterModel> Bosses { get; set; } = [];
         public List<AncientEventModel> Ancients { get; set; } = [];
+#if CHANGED_GAME_API
+        public IEnumerable<EncounterModel> BossChoices => Bosses;
+#else
         public IEnumerable<EncounterModel> AllBossEncounters => Bosses;
+#endif
         public IEnumerable<AncientEventModel> AllAncients => Ancients;
         public IEnumerable<AncientEventModel> GetUnlockedAncients(MegaCrit.Sts2.Core.Unlocks.UnlockState state) => Ancients;
         private MegaCrit.Sts2.Core.Rooms.RoomSet _rooms = new();
         public MegaCrit.Sts2.Core.Rooms.RoomSet GetRoomsDebug() => _rooms;
+        public void GenerateRooms()
+        {
+            SetBossEncounter(Bosses[0]);
+            _rooms.Ancient = Ancients.FirstOrDefault()!;
+        }
+        public void ValidateRoomsAfterLoad() { }
         public int BossAssignments;
         public void SetBossEncounter(EncounterModel model) { BossAssignments++; _rooms.Boss = model; }
         public void SetSecondBossEncounter(EncounterModel? model) => _rooms.SecondBoss = model;
@@ -97,6 +108,7 @@ namespace MegaCrit.Sts2.Core.Runs
         public int AscensionLevel { get; set; }
         public List<ActModel> Acts { get; set; } = [];
         public MegaCrit.Sts2.Core.Unlocks.UnlockState UnlockState { get; set; } = new();
+        public static RunState CreateForNewRun(RunState prepared) => prepared;
         public static int Restores;
         [MethodImpl(MethodImplOptions.NoInlining)] public static RunState FromSerializable(SerializableRun save)
         {
@@ -126,30 +138,39 @@ namespace MegaCrit.Sts2.Core.Runs
         [MethodImpl(MethodImplOptions.NoInlining)] public void SetUpNewSingleplayer(RunState state, bool save = true, DateTimeOffset? dailyTime = null)
         {
             if (State != null) throw new InvalidOperationException("Already active");
-            SetUpNewSingleplayerCore(state);
-        }
-        private void SetUpNewSingleplayerCore(RunState state)
-        {
-            State = state; InitializeShared(); Starts++;
-            foreach (var model in state.Modifiers) model.OnRunCreated(state);
+            State = state;
+            InitializeShared();
+            InitializeNewRun();
             GenerateRooms();
         }
+        private void InitializeNewRun()
+        {
+            Starts++;
+            foreach (var model in State!.Modifiers) model.OnRunCreated(State);
+            ApplyAscensionEffects();
+        }
+        private void ApplyAscensionEffects() => AscensionManager.ApplyEffectsTo();
+        private void InitializeSavedRun()
+        {
+            Starts++;
+            foreach (var act in State!.Acts) act.ValidateRoomsAfterLoad();
+            foreach (var model in State.Modifiers) model.OnRunLoaded(State);
+        }
         [MethodImpl(MethodImplOptions.NoInlining)] public Task SetUpSavedSingleplayer(RunState state, SerializableRun save)
-        { State = state; InitializeShared(); Starts++; foreach (var model in state.Modifiers) model.OnRunLoaded(state); return SavedSoloResult ?? Task.CompletedTask; }
+        { State = state; InitializeShared(); InitializeSavedRun(); return SavedSoloResult ?? Task.CompletedTask; }
         [MethodImpl(MethodImplOptions.NoInlining)] public void GenerateRooms()
         {
             foreach (var act in State!.Acts)
             {
                 GameRngDraws += 2;
-                act.SetBossEncounter(act.Bosses[0]);
-                act.GetRoomsDebug().Ancient = act.Ancients.FirstOrDefault()!;
+                act.GenerateRooms();
             }
             if (HasAscension(MegaCrit.Sts2.Core.Entities.Ascension.AscensionLevel.DoubleBoss)) { GameRngDraws++; State.Acts.Last().SetSecondBossEncounter(State.Acts.Last().Bosses[1]); }
         }
         [MethodImpl(MethodImplOptions.NoInlining)] public void CleanUp(bool graceful = true) { State = null; }
         [MethodImpl(MethodImplOptions.NoInlining)] public void SetUpReplay(RunState state) { Starts++; }
-        [MethodImpl(MethodImplOptions.NoInlining)] public void SetUpNewMultiplayer(RunState state, MegaCrit.Sts2.Core.Multiplayer.Game.Lobby.StartRunLobby lobby, bool save = true, DateTimeOffset? daily = null) { SetUpNewSingleplayerCore(state); }
-        [MethodImpl(MethodImplOptions.NoInlining)] public Task SetUpSavedMultiplayer(RunState state, MegaCrit.Sts2.Core.Multiplayer.Game.Lobby.LoadRunLobby lobby) { State = state; InitializeShared(); Starts++; foreach (var model in state.Modifiers) model.OnRunLoaded(state); return SavedMultiplayerResult ?? Task.CompletedTask; }
+        [MethodImpl(MethodImplOptions.NoInlining)] public void SetUpNewMultiplayer(RunState state, MegaCrit.Sts2.Core.Multiplayer.Game.Lobby.StartRunLobby lobby, bool save = true, DateTimeOffset? daily = null) { State = state; InitializeShared(); InitializeNewRun(); GenerateRooms(); }
+        [MethodImpl(MethodImplOptions.NoInlining)] public Task SetUpSavedMultiplayer(RunState state, MegaCrit.Sts2.Core.Multiplayer.Game.Lobby.LoadRunLobby lobby) { State = state; InitializeShared(); InitializeSavedRun(); return SavedMultiplayerResult ?? Task.CompletedTask; }
         [MethodImpl(MethodImplOptions.NoInlining)] public object GetRejoinMessage() => new object();
     }
 }
@@ -157,9 +178,11 @@ namespace MegaCrit.Sts2.Core.Multiplayer.Game
 {
     public enum NetGameType { None, Singleplayer, Host, Client, Replay }
     public class NetService { public NetGameType Type { get; set; } = NetGameType.Singleplayer; public ulong NetId { get; set; } = 1; public ulong HostNetId { get; set; } = 1; }
+    public class NetClientGameService : NetService { }
 }
 namespace MegaCrit.Sts2.Core.Multiplayer.Game.Lobby
 {
+    using MegaCrit.Sts2.Core.Multiplayer.Messages.Lobby;
     public class StartRunLobby
     {
         public MegaCrit.Sts2.Core.Multiplayer.Game.NetService NetService { get; } = new();
@@ -177,8 +200,14 @@ namespace MegaCrit.Sts2.Core.Multiplayer.Game.Lobby
         [MethodImpl(MethodImplOptions.NoInlining)] public void SetModifiers(IReadOnlyCollection<ModifierModel> models) { Modifiers = models.ToArray(); OnPreview?.Invoke(Modifiers); OnModifiersChanged?.Invoke(); }
         [MethodImpl(MethodImplOptions.NoInlining)] public void InitializeFromMessage(object message) { }
         [MethodImpl(MethodImplOptions.NoInlining)] public void HandleModifiersChangedMessage(MegaCrit.Sts2.Core.Multiplayer.Messages.Lobby.LobbyModifiersChangedMessage message, ulong sender) { Modifiers = message.modifiers.Select(ModifierModel.FromSerializable).ToArray(); OnModifiersChanged?.Invoke(); }
-        [MethodImpl(MethodImplOptions.NoInlining)] public void HandleLobbyBeginRunMessage(MegaCrit.Sts2.Core.Multiplayer.Messages.Lobby.LobbyBeginRunMessage message, ulong sender) { Players = message.playersInLobby!; Starts++; OnStart?.Invoke(message.modifiers.Select(ModifierModel.FromSerializable).ToArray()); }
-        [MethodImpl(MethodImplOptions.NoInlining)] public void BeginRunForAllPlayers(string seed, List<ModifierModel> modifiers) { Starts++; OnStart?.Invoke(modifiers); }
+        [MethodImpl(MethodImplOptions.NoInlining)] public void HandleLobbyBeginRunMessage(LobbyBeginRunMessage message, ulong sender)
+        { Players = message.playersInLobby!; BeginRunLocally(message.modifiers.Select(ModifierModel.FromSerializable).ToArray()); }
+        [MethodImpl(MethodImplOptions.NoInlining)] public void BeginRunForAllPlayers(string seed, List<ModifierModel> modifiers)
+        {
+            var message = new LobbyBeginRunMessage { modifiers = modifiers.Select(model => model.ToSerializable()).ToList() };
+            BeginRunLocally(message.modifiers.Select(ModifierModel.FromSerializable).ToArray());
+        }
+        private void BeginRunLocally(IReadOnlyList<ModifierModel> modifiers) { Starts++; OnStart?.Invoke(modifiers); }
         [MethodImpl(MethodImplOptions.NoInlining)] public void CleanUp(bool disconnect) { }
     }
     public class LoadRunLobby
@@ -207,8 +236,10 @@ namespace MegaCrit.Sts2.Core.Nodes
         {
             Calls++;
             // Exercise a shared native start path that drops the custom flag.
-            var state = new RunState { Players = players.Select(p => (int)p.NetId).ToList(), Acts = acts.Select(a => a.ToMutable()).ToList(), Modifiers = modifiers.ToList(), GameMode = lobby.GameMode, AscensionLevel = ascensionLevel };
+            var state = RunState.CreateForNewRun(new RunState { Players = players.Select(p => (int)p.NetId).ToList(), Acts = acts.Select(a => a.ToMutable()).ToList(), Modifiers = modifiers.ToList(), GameMode = lobby.GameMode, AscensionLevel = ascensionLevel });
+#if !CHANGED_GAME_ROUTE
             Manager.SetUpNewMultiplayer(state, lobby, shouldSave, dailyTime);
+#endif
             return Task.FromResult(state);
         }
         [MethodImpl(MethodImplOptions.NoInlining)] public Task<RunState> StartNewSingleplayerRun(MegaCrit.Sts2.Core.Entities.Players.Player player,
@@ -216,7 +247,7 @@ namespace MegaCrit.Sts2.Core.Nodes
             bool isCustomGame, int ascensionLevel = 0, DateTimeOffset? dailyTime = null)
         {
             Calls++;
-            var state = new RunState { Acts = acts.Select(a => a.ToMutable()).ToList(), Modifiers = modifiers.ToList(), GameMode = mode, IsCustomGame = isCustomGame, AscensionLevel = ascensionLevel, UnlockState = player.UnlockState };
+            var state = RunState.CreateForNewRun(new RunState { Acts = acts.Select(a => a.ToMutable()).ToList(), Modifiers = modifiers.ToList(), GameMode = mode, IsCustomGame = isCustomGame, AscensionLevel = ascensionLevel, UnlockState = player.UnlockState });
             Manager.SetUpNewSingleplayer(state);
             return Task.FromResult(state);
         }
@@ -258,9 +289,21 @@ namespace MegaCrit.Sts2.Core.Multiplayer.Messages.Lobby
 namespace MegaCrit.Sts2.Core.Entities.Ascension
 {
     public enum AscensionLevel { None, SwarmingElites, WearyTraveler, Poverty, TightBelt, AscendersBane, Inflation, Scarcity, ToughEnemies, DeadlyEnemies, DoubleBoss }
-    public class AscensionManager { public int Level = 10; [MethodImpl(MethodImplOptions.NoInlining)] public bool HasLevel(AscensionLevel level) => (int)level >= 1 && (int)level <= Level; }
+    public class AscensionManager
+    {
+        public int Level = 10;
+        [MethodImpl(MethodImplOptions.NoInlining)] public bool HasLevel(AscensionLevel level) => (int)level >= 1 && (int)level <= Level;
+        public bool ApplyEffectsTo() => HasLevel(AscensionLevel.TightBelt);
+    }
 }
-namespace MegaCrit.Sts2.Core.Odds { public static class CardRarityOdds { public static float regularCommonOdds = 0.6f; } }
+namespace MegaCrit.Sts2.Core.Odds
+{
+    public static class CardRarityOdds
+    {
+        private static volatile bool scarcity = false;
+        public static float regularCommonOdds = scarcity ? 0.615f : 0.6f;
+    }
+}
 #if !ACTUAL_GODOT
 namespace Godot
 {

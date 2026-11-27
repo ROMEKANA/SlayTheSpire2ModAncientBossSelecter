@@ -170,7 +170,7 @@ try {
         'RunManager', 'RunState', 'IRunState', 'ActModel', 'RoomSet', 'ModifierModel', 'AbstractModel', 'ModelDb',
         'SavedPropertyAttribute', 'SavedProperties', 'SerializableModifier', 'SerializableRun',
         'SerializableActModel', 'SerializableRoomSet',
-        'AscensionManager', 'AscensionLevel', 'AscensionHelper',
+        'AscensionManager', 'AscensionLevel', 'AscensionHelper', 'CardRarityOdds', 'LocString',
         'StartRunLobby', 'LoadRunLobby', 'INetGameService', 'NetGameType',
         'LobbyBeginRunMessage', 'LobbyBeginLoadedRunMessage', 'LobbyModifiersChangedMessage',
         'ClientLobbyJoinResponseMessage', 'ClientLoadJoinResponseMessage', 'ClientRejoinResponseMessage',
@@ -195,7 +195,7 @@ try {
     $null = $text.AppendLine("`n=== Requested types not found (names may differ; investigate inventory) ===")
     foreach ($name in $targetNames) { if (!$found.ContainsKey($name)) { $null = $text.AppendLine($name) } }
     # Bounded caller/context evidence; not an exhaustive semantic call graph.
-    $pattern = '\b(HasLevel|AscensionLevel|Ascension|GenerateRooms|GenerateMap|GetUnlockedAncients|ValidateRoomsAfterLoad|InitializeShared|BeginRunForAllPlayers|BeginRunForAllPlayersIfAllReady|SavedProperty|ToSerializable|FromSerializable|RegisterMessageHandler|SendMessage|SetBossEncounter)\b|_sharedAncientSubset'
+    $pattern = '\b(HasLevel|AscensionLevel|Ascension|GenerateRooms|GenerateMap|InitializeShared|InitializeNewRun|InitializeSavedRun|GenerateInitialOptions|GetUnlockedAncients|ValidateRoomsAfterLoad|InitializeShared|BeginRunForAllPlayers|BeginRunForAllPlayersIfAllReady|SavedProperty|ToSerializable|FromSerializable|RegisterMessageHandler|SendMessage|SetBossEncounter)\b|_sharedAncientSubset'
     $count = 0
     $total = 0
     $null = $text.AppendLine("`n=== Caller/search context (5 lines before/after; partial when capped) ===")

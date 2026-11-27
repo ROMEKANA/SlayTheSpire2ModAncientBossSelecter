@@ -8,7 +8,6 @@
     <Compile Include="../SelectMOD.ContractTests/GameContracts.cs" Link="Fixtures/GameContracts.cs" />
     <PackageReference Include="GodotSharp" Version="4.5.1" />
     <PackageReference Include="Lib.Harmony" Version="2.4.2" />
-    <EmbeddedResource Include="../../compatibility/reviewed-builds.json" LogicalName="SelectMOD.reviewed-builds.json" />
   </ItemGroup>
   <Import Project="../../variants/BaseLib.props" />
 </Project>

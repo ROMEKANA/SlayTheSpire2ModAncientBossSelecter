@@ -8,7 +8,14 @@ function Expect-Failure([scriptblock]$Action, [string]$Pattern) {
     try { & $Action } catch { $failed = $true; Assert-True ($_.Exception.Message -match $Pattern) "Unexpected failure: $_" }
     Assert-True $failed "Expected failure: $Pattern"
 }
-function global:dotnet { $global:LASTEXITCODE = 0; 'Fixture contract runner only; no production build.' }
+$global:selectModWorkshopFailContract = $false
+function global:dotnet {
+    $global:LASTEXITCODE = 0
+    if ($args -like '*SelectMOD.GameCheck' -and $global:selectModWorkshopFailContract) {
+        'GAME_CONTRACTS_FAILED fixture route changed'
+        $global:LASTEXITCODE = 18
+    } else { 'Fixture contract runner only; no production build.' }
+}
 try {
     New-Item -ItemType Directory -Path $fixture | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo 'scripts') -Destination (Join-Path $fixture 'scripts') -Recurse
@@ -27,14 +34,10 @@ function Invoke-SelectModNativeProcess {
     Copy-Item -LiteralPath (Join-Path $repo 'src/SelectMOD/SelectMOD.json') -Destination $src
     $game = Join-Path $fixture 'game with spaces'
     New-Item -ItemType Directory -Path $game -Force | Out-Null
-    $hashes = [ordered]@{}
     foreach ($name in @('sts2.dll', '0Harmony.dll', 'GodotSharp.dll')) {
         $file = Join-Path $game $name
         [IO.File]::WriteAllText($file, 'independent fixture, not game binary')
-        $hashes[$name] = (Get-FileHash -LiteralPath $file).Hash
     }
-    New-Item -ItemType Directory -Path (Join-Path $fixture 'compatibility') | Out-Null
-    [IO.File]::WriteAllText((Join-Path $fixture 'compatibility/reviewed-builds.json'), (@{Assemblies=$hashes} | ConvertTo-Json))
     [IO.File]::WriteAllText((Join-Path $fixture 'scripts/Build.ps1'), @'
 param($GameDataDir)
 if (Test-Path (Join-Path $PSScriptRoot 'fail-build')) { throw 'fixture build failure' }
@@ -51,7 +54,9 @@ New-Item -ItemType Directory -Path $out -Force | Out-Null
     $legacy = New-Item -ItemType Directory -Path (Join-Path $fixture 'local/workshop/SelectMOD') -Force
     [IO.File]::WriteAllText((Join-Path $legacy.FullName 'mod_id.txt'), '3842017022')
     $newRoot = New-Item -ItemType Directory -Path (Join-Path $fixture 'local/workshop-selectmod') -Force
-    Copy-Item (Join-Path $fixture 'workshop/image.png') (Join-Path $newRoot.FullName 'cover.png')
+    # Keep the process fixture independent of the production cover and its file size.
+    $fixtureCover = [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=')
+    [IO.File]::WriteAllBytes((Join-Path $newRoot.FullName 'cover.png'), $fixtureCover)
     & $publish -PathsFile $paths -PrepareOnly -NoOpen
     $workspace = Join-Path $fixture 'local/workshop-selectmod/SelectMOD'
     Assert-True (!(Test-Path (Join-Path $workspace 'mod_id.txt'))) 'Retired item ID reused'
@@ -59,6 +64,9 @@ New-Item -ItemType Directory -Path $out -Force | Out-Null
     Assert-True ((@(Get-ChildItem $content).Name | Sort-Object) -join '|' -eq 'SelectMOD.dll|SelectMOD.json') 'Non-allowlisted payload leaked'
     $metadata = Get-Content (Join-Path $workspace 'workshop.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     Assert-True ($metadata.visibility -eq 'unlisted' -and !$metadata.dependencies.Count) 'Unexpected visibility/dependencies'
+    Assert-True (!$metadata.PSObject.Properties['minBranch'] -and !$metadata.PSObject.Properties['maxBranch']) 'Workshop package pins the game version'
+    $manifest = Get-Content (Join-Path $content 'SelectMOD.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    Assert-True (!$manifest.PSObject.Properties['min_game_version'] -and !$manifest.PSObject.Properties['max_game_version']) 'Manifest pins the game version'
     Assert-True ($metadata.description.Contains('実際の動作確認はまだ')) 'Description encoding damaged'
     Assert-True (!(Test-Path (Join-Path $fixture 'config')) -and !(Test-Path (Join-Path $fixture 'save'))) 'Preparation touched config/save'
     $original = [IO.File]::ReadAllText((Join-Path $content 'SelectMOD.dll'))
@@ -89,10 +97,13 @@ $global:LASTEXITCODE = 0
     Assert-True ([IO.File]::ReadAllText((Join-Path $workspace 'mod_id.txt')) -eq '123456789') 'Durable ID backup was not restored'
     $updated = Get-Content (Join-Path $workspace 'workshop.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     Assert-True ($updated.title -ceq '新版のタイトル' -and $updated.description -ceq '新版の説明') 'Stale listing on repeat upload'
-    Assert-True ((Get-FileHash (Join-Path $workspace 'image.png')).Hash -eq (Get-FileHash (Join-Path $fixture 'workshop/image.png')).Hash) 'Stale cover on repeat upload'
+    Assert-True ((Get-FileHash (Join-Path $workspace 'image.png')).Hash -eq (Get-FileHash (Join-Path $newRoot.FullName 'cover.png')).Hash) 'Stale cover on repeat upload'
     Expect-Failure { & $publish -PathsFile $paths -UploaderPath $uploader -WorkshopItemId '987654321' -NoOpen } 'Conflicting Workshop item IDs'
-    [IO.File]::WriteAllText((Join-Path $game 'sts2.dll'), 'changed game')
-    Expect-Failure { & $prepare -PathsFile $paths -NoOpen } 'Unreviewed game reference'
+    [IO.File]::AppendAllText((Join-Path $game 'sts2.dll'), 'different file hash')
+    & $prepare -PathsFile $paths -NoOpen
+    $global:selectModWorkshopFailContract = $true
+    Expect-Failure { & $prepare -PathsFile $paths -NoOpen } 'Game compatibility check failed'
+    Assert-True ([IO.File]::ReadAllText((Join-Path $content 'SelectMOD.dll')) -eq $original) 'Failed game contract replaced prepared payload'
     Assert-True ([IO.File]::ReadAllText((Join-Path $workspace 'mod_id.txt')) -eq '123456789') 'Preparation lost item identity'
     Write-Host 'PASS: Workshop fixture orchestration, allowlist, fresh workspace, failure preservation and item-ID recovery. Not Steam/game acceptance.'
 } finally {

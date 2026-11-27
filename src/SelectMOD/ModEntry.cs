@@ -1,11 +1,9 @@
-using System.Reflection;
+using System.Runtime.CompilerServices;
 using Environment = System.Environment;
-using System.Security.Cryptography;
 using System.Text.Json;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Modding;
-using MegaCrit.Sts2.Core.Runs;
 
 namespace SelectMOD;
 
@@ -28,10 +26,29 @@ public static class ModEntry
 
     public static void Initialize()
     {
+        if (IsActive) return;
+        try
+        {
+            GameCompatibility.Verify();
+        }
+        catch (Exception e)
+        {
+            // Let the game loader mark the mod as failed before it discovers our save models.
+            try { WriteLog("COMPATIBILITY_FAILED " + e.GetBaseException().Message + " (" + e.Message + ")"); }
+            catch (Exception logError) { Console.Error.WriteLine("SelectMOD log failed: " + logError.Message); }
+            Console.Error.WriteLine("SelectMOD compatibility check failed: " + e);
+            throw;
+        }
+
+        Activate();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Activate()
+    {
         var harmony = new Harmony(Owner);
         try
         {
-            VerifyReferences();
             // Never touch ModelDb or its caches while the loader is still adding this assembly.
             harmony.PatchAll(typeof(ModEntry).Assembly);
             AscensionIcon.Install(harmony);
@@ -48,20 +65,6 @@ public static class ModEntry
             WriteLog("INITIALIZATION_FAILED " + e.Message);
             GD.PushError("SelectMOD初期化失敗: " + e.Message);
             throw;
-        }
-    }
-
-    private static void VerifyReferences()
-    {
-        using var stream = typeof(ModEntry).Assembly.GetManifestResourceStream("SelectMOD.reviewed-builds.json")
-            ?? throw new InvalidOperationException("Missing reference policy");
-        using var json = JsonDocument.Parse(stream);
-        var directory = Path.GetDirectoryName(typeof(RunManager).Assembly.Location)!;
-        foreach (var reference in json.RootElement.GetProperty("Assemblies").EnumerateObject())
-        {
-            var bytes = File.ReadAllBytes(Path.Combine(directory, reference.Name));
-            if (!Convert.ToHexString(SHA256.HashData(bytes)).Equals(reference.Value.GetString(), StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("未確認のゲームDLLです: " + reference.Name);
         }
     }
 

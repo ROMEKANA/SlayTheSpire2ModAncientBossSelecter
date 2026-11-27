@@ -36,26 +36,14 @@ try {
     New-Item -ItemType Directory -Path $configDir -Force | Out-Null
     $guard = [IO.File]::Open((Join-Path $configDir 'setup.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     $data = Split-Path (Get-SelectModGameAssembly -Game $game) -Parent
-    $policy = Get-Content -LiteralPath (Join-Path $repo 'compatibility/reviewed-builds.json') -Raw | ConvertFrom-Json
-    foreach ($entry in $policy.Assemblies.PSObject.Properties) {
-        $file = Join-Path $data $entry.Name
-        if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $entry.Value) {
-            throw "Unreviewed game reference: $($entry.Name). Existing install/config retained; collect current source evidence before updating compatibility policy."
-        }
-    }
-    $trace.Add('REFERENCES_MATCH_REVIEWED_SOURCE')
     if (!(Get-Command dotnet -ErrorAction SilentlyContinue)) { throw 'Install .NET 9 SDK: winget install --id Microsoft.DotNet.SDK.9 --exact' }
     Invoke-SelectModUtf8 {
         & dotnet run --project (Join-Path $repo 'tests/SelectMOD.ContractTests') -c Release | Tee-Object -FilePath (Join-Path $local 'contract-output.txt')
         if ($LASTEXITCODE -ne 0) { throw 'Independent contract tests failed.' }
     }
     $trace.Add('CONTRACT_TESTS_PASSED (not game acceptance)')
-    & (Join-Path $PSScriptRoot 'Build.ps1') -GameDataDir $data -BaseLib:$BaseLib
-    $trace.Add('ACTUAL_REFERENCE_BUILD_PASSED (not game acceptance)')
-    # Recheck updates before touching config/installation.
-    foreach ($entry in $policy.Assemblies.PSObject.Properties) {
-        if ((Get-FileHash -LiteralPath (Join-Path $data $entry.Name) -Algorithm SHA256).Hash -ne $entry.Value) { throw 'Game reference changed during build.' }
-    }
+    Build-SelectModRelease -GameDataDir $data -BaseLib:$BaseLib
+    $trace.Add('ACTUAL_REFERENCE_BUILD_AND_GAME_CONTRACTS_PASSED')
     $config = Join-Path $configDir 'config.json'
     $settings = if (Test-Path -LiteralPath $config -PathType Leaf) { Get-Content -LiteralPath $config -Raw | ConvertFrom-Json } else { [pscustomobject]@{ ProbeValue = 42 } }
     if ($PSBoundParameters.ContainsKey('ProbeValue')) { $settings | Add-Member -NotePropertyName ProbeValue -NotePropertyValue $ProbeValue -Force }

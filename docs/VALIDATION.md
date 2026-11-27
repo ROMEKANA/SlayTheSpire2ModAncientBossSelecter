@@ -135,3 +135,22 @@ Agent-run regression: tests/NativeProcess.Tests.ps1 executes real child processe
 ### 0.11.1 compatibility audit
 
 The fixture passed 239 selector, panel and Harmony checks, including a completely random run with extra acts at A12 and independent validation of live and frozen catalog digests. Two peer processes agreed on the resolved multiplayer plan. Five PowerShell suites passed. For the Intent Graph preview and the remaining scalar limitation, see ASCENSION_AUDIT.md. An actual combined game run is pending.
+
+## Compatibility across game builds
+
+The installed-source review for Steam build 26660232 established the selection, ascension, storage and multiplayer paths used here. The owner ran the public reporter on the updated game and published the assembly version and fingerprint in commit `b7d64dd`. That SHA-256 matches the updated build documented in UnifiedVanillaSave v0.5.0. The reporter supplies the updated DLL's identity. The reviewed source evidence below is from the older SelectMOD install. [Installed-game source review](INSTALLED_GAME_REVIEW.md) · [Updated build metadata](../diagnostics/game-build.txt) · [UnifiedVanillaSave v0.5.0 compatibility change](https://github.com/ROMEKANA/SlayTheSpire2ModSaveManeged/commit/b65ca92)
+
+| SelectMOD dependency | Checked before activation |
+| --- | --- |
+| Compiled game, Godot and Harmony APIs | Resolve types and member operands in the compiled MOD, including generated methods. Validate Harmony target methods against their declared overload and the arguments and result types consumed by each hook. |
+| New runs, encounters and initial effects | The patched solo and multiplayer `NGame` entries create the run state and call their respective setup hooks. Run setup binds the ascension manager before initial effects and room generation. Verify the Act-generation and second-boss call sites. |
+| Native save restoration | The run DTO restores modifiers through `ModifierModel.FromSerializable`. Saved solo and multiplayer setup bind the manager, then follow the reviewed room-validation and `OnRunLoaded` path. |
+| Ascension and Neow | Check the numeric identity of A1–A10, the manager query chain, the two stock Scarcity cache probabilities used by the MOD, and the typed run modifier getter in Neow's reward method. |
+| Multiplayer admission | Confirm lobby-to-screen access and the transport-owned `HostNetId`. Check that the native host start writes serialized modifiers into `LobbyBeginRunMessage` and that the receiver restores them before local start. |
+| Distribution | No game-version bounds in the manifest or Workshop metadata. MegaCrit uploader v0.2.0 passes empty bounds for missing `minBranch` and `maxBranch`. Setup and preparation hash the current references only to detect replacement within the build/check operation. |
+
+The startup check inspects the already loaded assemblies. The setup/Workshop tool runs the same inspection in a separate .NET process without running game methods. The checked lifecycle and call sites are structural evidence. Equivalent rewrites may require updating a structural check, and matching metadata and call sites can coexist with changes elsewhere in the gameplay rules. The shipped MOD still performs its existing per-run validation.
+
+Independent tests reuse one compiled MOD binary with three game fixture changes. A PE overlay changes SHA-256 while preserving the loaded metadata/IL and passes. Removing `ActModel.AllBossEncounters` fails API resolution. Bypassing `RunManager.SetUpNewMultiplayer` with the original API intact fails the call-route check. Both incompatible fixtures exercise the production initializer and confirm that no Harmony patch is installed, the original preferences are preserved, and the failure is logged. Setup and Workshop tests check preservation after a rejection. The public reporter tests use a local Git remote and cover the two-line output, report-only commit/push and retries.
+
+Real-device evidence for this change consists of the owner's successful public metadata report. The latest game DLL itself, building against it, loader activation, graphical selection, solo new-run and save/resume, multiplayer and Steam Workshop publication remain unverified. Previous confirmed solo behavior belongs to earlier releases documented above.

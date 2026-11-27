@@ -28,7 +28,7 @@ public static class ProbeText
 [HarmonyPatch]
 internal static class ProbeLabelPatch
 {
-    private static IEnumerable<MethodBase> TargetMethods()
+    internal static IEnumerable<MethodBase> TargetMethods()
     {
         // Runtime overload discovery avoids guessing optional formatting parameters.
         var methods = typeof(LocString).GetMethods(BindingFlags.Public | BindingFlags.Instance)

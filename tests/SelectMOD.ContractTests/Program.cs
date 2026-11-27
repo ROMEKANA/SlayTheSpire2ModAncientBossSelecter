@@ -31,10 +31,9 @@ try
     File.WriteAllText(configPath, "{\"ProbeValue\":73,\"SelectionDialog\":true}");
     var brokenNeow = new MegaCrit.Sts2.Core.Models.Events.Neow { State = new RunState { Modifiers = new[] { new SelectEncounterSettings() } } };
     Check(brokenNeow.OptionsForTest().Count == 0, "unpatched Neow failure witness no longer reproduces");
-    harmony.PatchAll(typeof(ModEntry).Assembly);
-    AscensionIcon.Install(harmony);
+    ModEntry.Initialize();
+    Check(ModEntry.IsActive, "production initializer did not accept the independent game contracts");
     Check(new SelectAscensionSettings().Icon is ImageTexture && new SelectEncounterSettings().Icon is ImageTexture && new SelectSettingsProbe().Icon == null, "blue flame override scope");
-    typeof(ModEntry).GetProperty(nameof(ModEntry.IsActive))!.SetValue(null, true);
     var boss1 = ModelDb.Register(new EncounterModel { Id = new("ENCOUNTER", "boss1") });
     var boss2 = ModelDb.Register(new EncounterModel { Id = new("ENCOUNTER", "boss2") });
     var ancient1 = ModelDb.Register(new AncientEventModel { Id = new("ANCIENT", "ancient1") });

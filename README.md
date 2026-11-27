@@ -220,6 +220,42 @@ SELECTION_PANEL_ATTACHEDが設定欄の追加、SELECTION_EDITが選択したID�
 
 セーブ・設定は削除しない。SelectMODのデータを含む中断ランには、このMODの対応版が必要。
 
+## ゲームDLLのバージョンとSHA-256をGitHubに記録する
+
+Steamの更新が終わったら、WindowsのPowerShellでリポジトリ直下から実行します。既存の `local/paths.txt` があればそのゲームパスを使います。別の場所に設定ファイルを置いている場合は `-PathsFile` を追加してください。公開用レポートに含まれるのは、`sts2.dll` のアセンブリバージョンとSHA-256の2行です。ゲームDLL、逆コンパイル結果、セーブ、個人パス、設定は公開用レポートに含まれません。.NET SDKやILSpyは不要です。
+
+生成だけ行う場合。
+
+```powershell
+.\scripts\Export-GameSources.ps1 -GitHubReport
+```
+
+生成からコミットとプッシュまで続ける場合。手元のHEADが `origin/main` と一致している状態で実行します。既にステージした別ファイルはそのまま残ります。送信だけ失敗した場合は、原因を解消して同じDLLのまま同じコマンドを再実行できます。
+
+```powershell
+.\scripts\Export-GameSources.ps1 -GitHubReport -Push
+```
+
+生成済みの `diagnostics/game-build.txt` を目視で確認してから手動で送る場合は、次の順に実行します。
+
+```powershell
+Get-Content -LiteralPath .\diagnostics\game-build.txt
+```
+
+```powershell
+git add -- diagnostics/game-build.txt
+```
+
+```powershell
+git commit --only -m "Record installed Slay the Spire 2 build metadata" -- diagnostics/game-build.txt
+```
+
+```powershell
+git push origin HEAD:main
+```
+
+公開用の2行はゲームビルドの識別に使います。APIや呼び出し元を調べるときは、次のセクションのローカル向け調査を使います。
+
 ## 手元のゲームを調査する
 
 WindowsのPowerShellで、このリポジトリのフォルダを開いて実行する。ゲームを終了し、Steamの更新が終わってから行う。

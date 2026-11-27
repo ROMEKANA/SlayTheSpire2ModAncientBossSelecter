@@ -1,12 +1,104 @@
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Source')]
 param(
     [string]$PathsFile,
-    [string]$ToolPath,
-    [ValidateRange(1, 10000)][int]$MaxCallSites = 2500
+    [Parameter(Mandatory, ParameterSetName = 'Public')][switch]$GitHubReport,
+    [Parameter(ParameterSetName = 'Public')][switch]$Push,
+    [Parameter(ParameterSetName = 'Source')][string]$ToolPath,
+    [Parameter(ParameterSetName = 'Source')][ValidateRange(1, 10000)][int]$MaxCallSites = 2500
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Common.ps1')
 $repo = Split-Path $PSScriptRoot -Parent
+function Push-GameBuildReport {
+    param([string]$ReportPath, [string[]]$Expected)
+    Push-Location $repo
+    try {
+        & git fetch --no-tags origin refs/heads/main
+        if ($LASTEXITCODE -ne 0) { throw 'Could not fetch origin/main. The generated report is available locally.' }
+        $remote = & git rev-parse --verify FETCH_HEAD
+        if ($LASTEXITCODE -ne 0) { throw 'Could not read the fetched main commit.' }
+        $head = & git rev-parse --verify HEAD
+        if ($LASTEXITCODE -ne 0) { throw 'Could not identify the current commit.' }
+
+        $subject = 'Record installed Slay the Spire 2 build metadata'
+        if ($head -eq $remote) {
+            $alreadyPublished = $false
+            if (& git ls-files -- $ReportPath) {
+                $null = & git diff --quiet $head -- $ReportPath
+                if ($LASTEXITCODE -gt 1) { throw 'Could not compare the build report with HEAD.' }
+                $alreadyPublished = $LASTEXITCODE -eq 0
+            }
+            if ($alreadyPublished) { Write-Host 'The report already matches origin/main.'; return }
+            & git add -- $ReportPath
+            if ($LASTEXITCODE -ne 0) { throw 'Could not stage the report.' }
+            & git commit --only -m $subject -- $ReportPath
+            if ($LASTEXITCODE -ne 0) { throw 'Could not commit the report.' }
+            $head = & git rev-parse --verify HEAD
+            if ($LASTEXITCODE -ne 0) { throw 'Could not identify the new report commit.' }
+        }
+
+        # Allow a retry of this single report commit, while excluding unpublished work.
+        $parent = & git log -1 --format=%P $head
+        if ($LASTEXITCODE -ne 0) { throw 'Could not check the report commit parent.' }
+        $message = & git log -1 --format=%s $head
+        if ($LASTEXITCODE -ne 0) { throw 'Could not check the report commit subject.' }
+        $files = @(& git diff --name-only $remote $head --)
+        if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the proposed push.' }
+        if ($parent -ne $remote -or $message -cne $subject -or $files.Count -ne 1 -or $files[0] -cne $ReportPath) {
+            throw 'HEAD must match origin/main or contain only this script''s pending report commit. No push performed.'
+        }
+        $committed = @(& git show "${head}:$ReportPath")
+        if ($LASTEXITCODE -ne 0 -or $committed.Count -ne $Expected.Count -or
+            ($committed -join "`n") -cne ($Expected -join "`n")) {
+            throw 'Committed report differs from the generated metadata. No push performed.'
+        }
+        & git push --no-follow-tags origin "${head}:refs/heads/main"
+        if ($LASTEXITCODE -ne 0) { throw "Push failed. Report commit $head remains local. After correcting the failure, retry the same command for this build." }
+        Write-Host "Pushed report commit $head to origin/main."
+    } finally { Pop-Location }
+}
+
+if ($GitHubReport) {
+    $paths = Get-SelectModPaths -PathsFile $PathsFile -ReadOnly
+    $assembly = Get-SelectModGameAssembly -Game $paths.Game
+    $dir = Join-Path $repo 'diagnostics'
+    $relativeReport = 'diagnostics/game-build.txt'
+    $report = Join-Path $repo $relativeReport
+    if ((Test-Path -LiteralPath $dir) -and ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The diagnostics directory must be inside the checkout.'
+    }
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    # Lock the operation in the ignored local directory, including commit/push.
+    $lockDir = Join-Path $repo 'local'
+    New-Item -ItemType Directory -Path $lockDir -Force | Out-Null
+    $lock = [IO.File]::Open((Join-Path $lockDir 'game-build-report.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    $temporary = Join-Path $dir ('game-build.tmp-' + [guid]::NewGuid().ToString('N'))
+    try {
+        $dll = [IO.File]::Open($assembly, 'Open', 'Read', 'Read')
+        try {
+            $hash = (Get-FileHash -InputStream $dll -Algorithm SHA256).Hash
+            $version = [Reflection.AssemblyName]::GetAssemblyName($assembly).Version
+            if ((Get-FileHash -LiteralPath $assembly -Algorithm SHA256).Hash -ne $hash) {
+                throw 'Game DLL changed during report generation. Retry after the update finishes.'
+            }
+        } finally { $dll.Dispose() }
+        $lines = [string[]]@("Assembly version: $version", "Assembly SHA-256: $hash")
+        [IO.File]::WriteAllText($temporary, ($lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+        if (Test-Path -LiteralPath $report) {
+            if ((Get-Item -LiteralPath $report -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw 'The game build report must be a regular file.'
+            }
+            [IO.File]::Replace($temporary, $report, [NullString]::Value)
+        } else { [IO.File]::Move($temporary, $report) }
+        Write-Host "Report ready: $relativeReport"
+        if ($Push) { Push-GameBuildReport -ReportPath $relativeReport -Expected $lines }
+    } finally {
+        try { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
+        finally { $lock.Dispose() }
+    }
+    return
+}
+
 $local = Join-Path $repo 'local'
 New-Item -ItemType Directory -Path $local -Force | Out-Null
 # One export per checkout. A failed export retains the previous valid report.

@@ -66,7 +66,7 @@ function ConvertTo-SelectModIoPath {
 }
 
 function Get-SelectModPaths {
-    param([string]$PathsFile)
+    param([string]$PathsFile, [switch]$ReadOnly)
     $repo = Split-Path $PSScriptRoot -Parent
     if (!$PathsFile) { $PathsFile = Join-Path $repo 'local/paths.txt' }
     $PathsFile = [IO.Path]::GetFullPath($PathsFile)
@@ -74,16 +74,20 @@ function Get-SelectModPaths {
         if (!${env:ProgramFiles(x86)} -or !$env:APPDATA -or !$env:LOCALAPPDATA) {
             throw 'Automatic defaults require Windows. Supply -PathsFile with three non-empty absolute paths.'
         }
-        New-Item -ItemType Directory -Path (Split-Path $PathsFile -Parent) -Force | Out-Null
-        $defaults = [string[]]@(
+        if ($ReadOnly -and $PSBoundParameters.ContainsKey('PathsFile') -and $PathsFile -ne (Join-Path $repo 'local/paths.txt')) {
+            throw 'The supplied paths file does not exist.'
+        }
+        $lines = [string[]]@(
             (Join-Path ${env:ProgramFiles(x86)} 'Steam/steamapps/common/Slay the Spire 2'),
             (Join-Path $env:APPDATA 'SlayTheSpire2'),
             (Join-Path $env:LOCALAPPDATA 'SelectMOD')
         )
-        [IO.File]::WriteAllLines($PathsFile, $defaults, [Text.UTF8Encoding]::new($false))
-        Write-Host "Created paths file: $PathsFile"
-    }
-    $lines = [IO.File]::ReadAllLines($PathsFile)
+        if (!$ReadOnly) {
+            New-Item -ItemType Directory -Path (Split-Path $PathsFile -Parent) -Force | Out-Null
+            [IO.File]::WriteAllLines($PathsFile, $lines, [Text.UTF8Encoding]::new($false))
+            Write-Host "Created paths file: $PathsFile"
+        }
+    } else { $lines = [IO.File]::ReadAllLines($PathsFile) }
     if ($lines.Count -ne 3 -or @($lines | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count) {
         throw "Expected exactly three non-empty lines: game root, save root, config directory. Check $PathsFile"
     }

@@ -301,7 +301,11 @@ namespace MegaCrit.Sts2.Core.Odds
     public static class CardRarityOdds
     {
         private static volatile bool scarcity = false;
+#if CHANGED_ASCENSION
+        public static float regularCommonOdds = scarcity ? 0.62f : 0.6f;
+#else
         public static float regularCommonOdds = scarcity ? 0.615f : 0.6f;
+#endif
     }
 }
 #if !ACTUAL_GODOT
@@ -395,7 +399,9 @@ namespace MegaCrit.Sts2.Core.Models.Events
         [MethodImpl(MethodImplOptions.NoInlining)]
         protected IReadOnlyList<string> GenerateInitialOptions()
         {
+#if !CHANGED_CORE
             if (State.Modifiers.Count > 0) return GenerateNeowModifiers();
+#endif
             return new[] { "standard-neow-reward" };
         }
         private IReadOnlyList<string> GenerateNeowModifiers() => State.Modifiers.Where(m => m.GenerateNeowOption(this) != null).Select(m => m.Title.GetFormattedText()).ToArray();

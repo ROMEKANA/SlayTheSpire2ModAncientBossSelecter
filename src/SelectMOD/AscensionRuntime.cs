@@ -9,10 +9,9 @@ namespace SelectMOD;
 
 public static class AscensionRuntime
 {
-    private sealed class Binding(AscensionSettings settings, RunState state)
+    private sealed class Binding(AscensionSettings settings)
     {
         public AscensionSettings Settings { get; } = settings;
-        public RunState State { get; } = state;
         public AscensionManager? Manager;
         public float OriginalCommonOdds;
         public float AppliedCommonOdds;
@@ -32,7 +31,7 @@ public static class AscensionRuntime
         LogSharedHooks();
         RuntimeHelpers.RunClassConstructor(typeof(CardRarityOdds).TypeHandle);
         Release(manager);
-        var binding = new Binding(model.Freeze(), state);
+        var binding = new Binding(model.Freeze());
         Runs.Add(manager, binding);
         return binding;
     }
@@ -77,11 +76,6 @@ public static class AscensionRuntime
         settings = default;
         return false;
     }
-    public static void LogRooms(RunManager manager)
-    {
-        if (!Runs.TryGetValue(manager, out var binding)) return;
-        ModEntry.WriteLog($"ASCENSION_ROOMS mask={binding.Settings.Mask} finalSecondBoss={binding.State.Acts.Last().GetRoomsDebug().HasSecondBoss}");
-    }
     public static void Release(RunManager manager, object? expectedBinding = null)
     {
         if (!Runs.TryGetValue(manager, out var binding)) return;
@@ -101,7 +95,7 @@ public static class AscensionRuntime
             AccessTools.Method(typeof(AscensionManager), nameof(AscensionManager.HasLevel)),
             AccessTools.Method(typeof(RunManager), nameof(RunManager.HasAscension)) })
         {
-            var others = Harmony.GetPatchInfo(method)?.Owners.Where(owner => owner != ModEntry.Owner).ToArray() ?? [];
+            var others = Harmony.GetPatchInfo(method)?.Owners.Where(owner => !ModEntry.OwnsPatch(owner)).ToArray() ?? [];
             if (others.Length != 0)
                 ModEntry.WriteLog($"ASCENSION_SHARED_HOOK method={method.Name} owners={string.Join(", ", others)}");
         }
@@ -140,12 +134,6 @@ internal static class AscensionBindingPatch
     }
 }
 
-[HarmonyPatch(typeof(RunManager), nameof(RunManager.GenerateRooms))]
-internal static class AscensionRoomsPatch
-{
-    private static void Postfix(RunManager __instance) => AscensionRuntime.LogRooms(__instance);
-}
-
 [HarmonyPatch(typeof(RunManager), nameof(RunManager.CleanUp))]
 internal static class AscensionCleanupPatch
 {
@@ -156,13 +144,9 @@ internal static class AscensionCleanupPatch
     }
 }
 
-[HarmonyPatch]
+[HarmonyPatch(typeof(RunManager), nameof(RunManager.SetUpNewSingleplayer))]
 internal static class AscensionSetupPatch
 {
-    internal static IEnumerable<System.Reflection.MethodBase> TargetMethods() =>
-        new[] { nameof(RunManager.SetUpNewSingleplayer), nameof(RunManager.SetUpNewMultiplayer) }
-        .Select(name => AccessTools.Method(typeof(RunManager), name));
-
     internal static void Prefix(RunManager __instance, RunState __0, out object? __state)
     {
         __state = null;
@@ -178,20 +162,16 @@ internal static class AscensionSetupPatch
     }
 }
 
-[HarmonyPatch]
+[HarmonyPatch(typeof(RunManager), nameof(RunManager.SetUpSavedSingleplayer))]
 internal static class AscensionLoadFailurePatch
 {
-    internal static IEnumerable<System.Reflection.MethodBase> TargetMethods() =>
-        new[] { nameof(RunManager.SetUpSavedSingleplayer), nameof(RunManager.SetUpSavedMultiplayer) }
-        .Select(name => AccessTools.Method(typeof(RunManager), name));
-
-    private static void Prefix(RunManager __instance, RunState __0, out object? __state) =>
+    internal static void Prefix(RunManager __instance, RunState __0, out object? __state) =>
         AscensionSetupPatch.Prefix(__instance, __0, out __state);
 
-    private static Exception? Finalizer(RunManager __instance, object? __state, Exception? __exception) =>
+    internal static Exception? Finalizer(RunManager __instance, object? __state, Exception? __exception) =>
         AscensionSetupPatch.Finalizer(__instance, __state, __exception);
 
-    private static void Postfix(RunManager __instance, object? __state, ref Task __result)
+    internal static void Postfix(RunManager __instance, object? __state, ref Task __result)
     {
         if (__state != null) __result = Observe(__result, __instance, __state);
     }
@@ -201,4 +181,27 @@ internal static class AscensionLoadFailurePatch
         try { await load; }
         catch { AscensionRuntime.Release(manager, token); throw; }
     }
+}
+
+[HarmonyPatch(typeof(RunManager), nameof(RunManager.SetUpNewMultiplayer))]
+internal static class MultiplayerAscensionSetupPatch
+{
+    private static void Prefix(RunManager __instance, RunState __0, out object? __state) =>
+        AscensionSetupPatch.Prefix(__instance, __0, out __state);
+
+    private static Exception? Finalizer(RunManager __instance, object? __state, Exception? __exception) =>
+        AscensionSetupPatch.Finalizer(__instance, __state, __exception);
+}
+
+[HarmonyPatch(typeof(RunManager), nameof(RunManager.SetUpSavedMultiplayer))]
+internal static class MultiplayerAscensionLoadPatch
+{
+    private static void Prefix(RunManager __instance, RunState __0, out object? __state) =>
+        AscensionLoadFailurePatch.Prefix(__instance, __0, out __state);
+
+    private static Exception? Finalizer(RunManager __instance, object? __state, Exception? __exception) =>
+        AscensionLoadFailurePatch.Finalizer(__instance, __state, __exception);
+
+    private static void Postfix(RunManager __instance, object? __state, ref Task __result) =>
+        AscensionLoadFailurePatch.Postfix(__instance, __state, ref __result);
 }

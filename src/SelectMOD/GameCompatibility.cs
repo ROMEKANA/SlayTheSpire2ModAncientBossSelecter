@@ -12,23 +12,108 @@ using MegaCrit.Sts2.Core.Runs;
 
 namespace SelectMOD;
 
+[Flags]
+internal enum SelectFeature
+{
+    None = 0,
+    Core = 1,
+    Encounters = 2,
+    Ascension = 4,
+    Solo = 8,
+    Multiplayer = 16,
+    MultiplayerGuard = 32,
+    Panel = 64,
+    LobbyRefresh = 128,
+    Icons = 256,
+    AscensionPanel = 512
+}
+
 internal static class GameCompatibility
 {
     private const BindingFlags Declared = BindingFlags.Public | BindingFlags.NonPublic |
         BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
 
-    // Also called by the developer check in a separate process. It reads the
-    // loaded metadata/IL without running game methods or populating ModelDb.
-    internal static void Verify(bool offline = false)
+    internal sealed record Feature(SelectFeature Id, Type[] Patches, Type[] Code, Action? Check = null,
+        SelectFeature Requires = SelectFeature.Core);
+
+    private static IEnumerable<Feature> Features()
     {
-        var types = typeof(ModEntry).Assembly.GetTypes().Where(type => type.Namespace == "SelectMOD").ToArray();
-        VerifyReferences(types, offline);
-        VerifyPatchTargets(types);
-        VerifyReflectedAccess();
-        VerifyRunRoutes();
-        VerifyLobbyRoutes();
-        VerifyAscension();
+        yield return new(SelectFeature.Core, [typeof(NeowRewardPatch), typeof(SavedSettingsGuard), typeof(EncounterReplayGuard),
+            typeof(ProbeLabelPatch)], [typeof(ProbeRules), typeof(ProbeText), typeof(SelectSettingsProbe),
+            typeof(SelectEncounterSettings), typeof(SelectAscensionSettings), typeof(SelectLobbySettings)], VerifyCore, SelectFeature.None);
+        yield return new(SelectFeature.Encounters, [typeof(EncounterGeneratePatch), typeof(EncounterCleanupPatch)],
+            [typeof(EncounterRuntime), typeof(EncounterCatalog), typeof(SoloEncounterSelection)], VerifyEncounters);
+        yield return new(SelectFeature.Ascension, [typeof(IndependentLevelPatch), typeof(IndependentRunQueryPatch),
+            typeof(AscensionBindingPatch), typeof(AscensionCleanupPatch)], [typeof(AscensionRuntime), typeof(AscensionPreference)], VerifyAscension);
+        yield return new(SelectFeature.Solo, [typeof(EncounterStartPatch), typeof(SoloNewGuard), typeof(SoloLoadGuard),
+            typeof(AscensionSetupPatch), typeof(AscensionLoadFailurePatch)], [], VerifySolo);
+        // Admission is checked even when the rest of the network feature cannot run.
+        yield return new(SelectFeature.MultiplayerGuard, [typeof(IncompatibleMultiplayerGuard)], []);
+        yield return new(SelectFeature.Multiplayer, [typeof(NewLobbyGuard), typeof(LoadLobbyGuard), typeof(NewMultiplayerGuard),
+            typeof(SavedMultiplayerGuard), typeof(MultiplayerStartPatch), typeof(MultiplayerRunCleanupPatch),
+            typeof(MultiplayerAscensionSetupPatch), typeof(MultiplayerAscensionLoadPatch), typeof(MultiplayerRejoinGuard),
+            typeof(MultiplayerHostInitializePatch), typeof(MultiplayerEditPatch), typeof(StandardLobbyModifierNotificationPatch),
+            typeof(MultiplayerJoinPatch), typeof(MultiplayerReceivePatch), typeof(MultiplayerReceiveStartPatch),
+            typeof(MultiplayerLobbyCleanupPatch), typeof(MultiplayerAscensionPreviewPatch), typeof(MultiplayerModePatch),
+            typeof(MultiplayerReceiveModePatch)], [typeof(MultiplayerSelection), typeof(MultiplayerContract)], VerifyMultiplayer,
+            SelectFeature.Core | SelectFeature.Encounters | SelectFeature.Ascension | SelectFeature.MultiplayerGuard);
+        yield return new(SelectFeature.Panel, [], [typeof(EncounterSelectionPanel), typeof(PanelPosition)], VerifyLobbyAccess);
+        yield return new(SelectFeature.AscensionPanel, [], [typeof(AscensionPanel)], Requires: SelectFeature.Panel | SelectFeature.Ascension);
+        yield return new(SelectFeature.LobbyRefresh, [typeof(MultiplayerScreenLifecyclePatch)], [],
+            Requires: SelectFeature.Panel);
+        yield return new(SelectFeature.Icons, [], [typeof(AscensionIcon)], () => AscensionIcon.Target());
     }
+
+    // The developer tool uses the same decisions without applying Harmony patches or running game methods.
+    internal static string Verify(bool offline = false) => Evaluate(offline, Console.WriteLine).ToString();
+
+    internal static SelectFeature Evaluate(bool offline, Action<string> log, Action<Feature>? activate = null,
+        bool presentation = true)
+    {
+        var enabled = SelectFeature.None;
+        foreach (var feature in Features())
+        {
+            var id = feature.Id;
+            if (id is SelectFeature.Panel or SelectFeature.AscensionPanel or SelectFeature.LobbyRefresh or SelectFeature.Icons)
+            {
+                if (!presentation || (enabled & (SelectFeature.Solo | SelectFeature.Multiplayer)) == 0) continue;
+            }
+
+            var missing = feature.Requires & ~enabled;
+            if (missing != SelectFeature.None || (id == SelectFeature.Solo && !HasMechanics(enabled)))
+            {
+                log($"FEATURE_DISABLED feature={id}: unavailable dependency ({(missing == SelectFeature.None ? "Encounters/Ascension" : missing.ToString())})");
+                continue;
+            }
+
+            try
+            {
+                VerifyReferences(feature.Code.Concat(feature.Patches).SelectMany(WithNestedTypes), offline);
+                foreach (var patch in feature.Patches) VerifyPatch(patch);
+                feature.Check?.Invoke();
+                activate?.Invoke(feature);
+            }
+            catch (Exception e)
+            {
+                var reason = $"feature={id}: {e.Message}";
+                log("COMPATIBILITY_FAILED " + reason);
+                if (id == SelectFeature.Core) throw new InvalidOperationException(reason, e);
+                continue;
+            }
+
+            enabled |= id;
+            log($"FEATURE_ENABLED feature={id}");
+        }
+
+        if ((enabled & (SelectFeature.Solo | SelectFeature.Multiplayer)) == 0)
+            throw new InvalidOperationException("SelectMOD has no compatible playable mode.");
+        return enabled;
+    }
+
+    private static bool HasMechanics(SelectFeature enabled) => (enabled & (SelectFeature.Encounters | SelectFeature.Ascension)) != 0;
+
+    private static IEnumerable<Type> WithNestedTypes(Type type) =>
+        new[] { type }.Concat(type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic).SelectMany(WithNestedTypes));
 
     private static void VerifyReferences(IEnumerable<Type> types, bool offline)
     {
@@ -61,20 +146,20 @@ internal static class GameCompatibility
         }
     }
 
-    private static void VerifyPatchTargets(IEnumerable<Type> types)
+    private static void VerifyPatch(Type patch)
     {
-        foreach (var patch in types)
+        var declaration = patch.GetCustomAttribute<HarmonyPatch>()?.info;
+        if (declaration?.declaringType != null)
         {
-            var declaration = patch.GetCustomAttribute<HarmonyPatch>()?.info;
-            if (declaration?.declaringType == null) continue;
             VerifyTarget(patch, FindDeclaredTarget(patch, declaration));
+            return;
         }
 
-        foreach (var method in AscensionSetupPatch.TargetMethods()) VerifyTarget(typeof(AscensionSetupPatch), method);
-        foreach (var method in AscensionLoadFailurePatch.TargetMethods()) VerifyTarget(typeof(AscensionLoadFailurePatch), method);
-        foreach (var method in MultiplayerScreenLifecyclePatch.TargetMethods()) VerifyTarget(typeof(MultiplayerScreenLifecyclePatch), method);
-        foreach (var method in ProbeLabelPatch.TargetMethods()) VerifyTarget(typeof(ProbeLabelPatch), method);
-        VerifyTarget(typeof(NeowRewardPatch), NeowRewardPatch.TargetMethod());
+        IEnumerable<MethodBase> methods = patch == typeof(ProbeLabelPatch) ? ProbeLabelPatch.TargetMethods() :
+            patch == typeof(MultiplayerScreenLifecyclePatch) ? MultiplayerScreenLifecyclePatch.TargetMethods() :
+            patch == typeof(NeowRewardPatch) ? [NeowRewardPatch.TargetMethod()] :
+            throw new InvalidOperationException("No target resolver for " + patch.Name);
+        foreach (var method in methods) VerifyTarget(patch, method);
     }
 
     private static MethodInfo FindDeclaredTarget(Type patch, HarmonyMethod declaration)
@@ -131,18 +216,23 @@ internal static class GameCompatibility
         }
     }
 
-    private static void VerifyReflectedAccess()
+    private static void VerifyLobbyAccess()
     {
         var startLobby = typeof(StartRunLobby);
-        foreach (var screen in MultiplayerScreenLifecyclePatch.TargetMethods().Select(method => method.DeclaringType!))
+        foreach (var name in EncounterSelectionPanel.Screens)
         {
+            var screen = startLobby.Assembly.GetType(name, throwOnError: true)!;
             var lobby = AccessTools.Property(screen, "Lobby");
             var field = AccessTools.Field(screen, "_lobby");
             if (lobby?.GetMethod is { IsStatic: false } && startLobby.IsAssignableFrom(lobby.PropertyType)) continue;
             if (lobby == null && field is { IsStatic: false } && startLobby.IsAssignableFrom(field.FieldType)) continue;
             throw new InvalidOperationException($"{screen.FullName} no longer supplies the StartRunLobby used by its selection panel");
         }
+    }
 
+    private static void VerifyMultiplayerAccess()
+    {
+        var startLobby = typeof(StartRunLobby);
         Type?[] availableTypes;
         try { availableTypes = startLobby.Assembly.GetTypes(); }
         catch (ReflectionTypeLoadException e) { availableTypes = e.Types; }
@@ -157,34 +247,43 @@ internal static class GameCompatibility
             throw new InvalidOperationException("RunState.IsCustomGame no longer supports normal multiplayer run classification");
     }
 
-    private static void VerifyRunRoutes()
+    private static void VerifySolo() => VerifyRunRoutes(typeof(EncounterStartPatch),
+        nameof(RunManager.SetUpNewSingleplayer), nameof(RunManager.SetUpSavedSingleplayer));
+
+    private static void VerifyMultiplayer()
+    {
+        VerifyRunRoutes(typeof(MultiplayerStartPatch), nameof(RunManager.SetUpNewMultiplayer), nameof(RunManager.SetUpSavedMultiplayer));
+        VerifyMultiplayerAccess();
+        VerifyLobbyRoutes();
+    }
+
+    private static void VerifyRunRoutes(Type startPatch, string start, string load)
     {
         var manager = typeof(RunManager);
-        RequireInOrder(FindDeclaredTarget(typeof(EncounterStartPatch)),
-            (typeof(RunState), "CreateForNewRun"), (manager, nameof(RunManager.SetUpNewSingleplayer)));
-        RequireInOrder(FindDeclaredTarget(typeof(MultiplayerStartPatch)),
-            (typeof(RunState), "CreateForNewRun"), (manager, nameof(RunManager.SetUpNewMultiplayer)));
-        foreach (var start in new[] { nameof(RunManager.SetUpNewSingleplayer), nameof(RunManager.SetUpNewMultiplayer) })
-        {
-            // The reviewed setup generates rooms after the manager is bound, in setup or its new-run helper.
-            if (HasCall(Instructions(manager, start), manager, nameof(RunManager.GenerateRooms)))
-                RequireInOrder(manager, start, (manager, "InitializeShared"), (manager, "InitializeNewRun"),
-                    (manager, nameof(RunManager.GenerateRooms)));
-            else
-            {
-                RequireInOrder(manager, start, (manager, "InitializeShared"), (manager, "InitializeNewRun"));
-                RequireCalls(manager, "InitializeNewRun", manager, nameof(RunManager.GenerateRooms));
-            }
-        }
-        foreach (var load in new[] { nameof(RunManager.SetUpSavedSingleplayer), nameof(RunManager.SetUpSavedMultiplayer) })
-            RequireInOrder(manager, load, (manager, "InitializeShared"), (manager, "InitializeSavedRun"));
-        RequireInOrder(manager, "InitializeNewRun", (typeof(ModifierModel), "OnRunCreated"), (manager, "ApplyAscensionEffects"));
-        RequireCalls(manager, "ApplyAscensionEffects", typeof(AscensionManager), "ApplyEffectsTo");
-        RequireInOrder(manager, "InitializeSavedRun", (typeof(ActModel), "ValidateRoomsAfterLoad"), (typeof(ModifierModel), "OnRunLoaded"));
-        RequireCalls(typeof(RunState), nameof(RunState.FromSerializable), typeof(ModifierModel), nameof(ModifierModel.FromSerializable));
-        RequireInOrder(manager, nameof(RunManager.GenerateRooms),
-            (typeof(ActModel), "GenerateRooms"), (manager, nameof(RunManager.HasAscension)), (typeof(ActModel), nameof(ActModel.SetSecondBossEncounter)));
+        RequireInOrder(FindDeclaredTarget(startPatch), (typeof(RunState), "CreateForNewRun"), (manager, start));
 
+        if (HasCall(Instructions(manager, start), manager, nameof(RunManager.GenerateRooms)))
+            RequireInOrder(manager, start, (manager, "InitializeShared"), (manager, "InitializeNewRun"),
+                (manager, nameof(RunManager.GenerateRooms)));
+        else
+        {
+            RequireInOrder(manager, start, (manager, "InitializeShared"), (manager, "InitializeNewRun"));
+            RequireCalls(manager, "InitializeNewRun", manager, nameof(RunManager.GenerateRooms));
+        }
+        RequireInOrder(manager, load, (manager, "InitializeShared"), (manager, "InitializeSavedRun"));
+    }
+
+    private static void VerifyEncounters()
+    {
+        var manager = typeof(RunManager);
+        RequireInOrder(manager, "InitializeSavedRun", (typeof(ActModel), "ValidateRoomsAfterLoad"), (typeof(ModifierModel), "OnRunLoaded"));
+        RequireInOrder(manager, nameof(RunManager.GenerateRooms),
+            (typeof(ActModel), "GenerateRooms"), (typeof(ActModel), nameof(ActModel.SetSecondBossEncounter)));
+    }
+
+    private static void VerifyCore()
+    {
+        RequireCalls(typeof(RunState), nameof(RunState.FromSerializable), typeof(ModifierModel), nameof(ModifierModel.FromSerializable));
         if (!Instructions(NeowRewardPatch.TargetMethod()).Any(instruction =>
             (instruction.Code == OpCodes.Call || instruction.Code == OpCodes.Callvirt) &&
             instruction.Member is MethodInfo getter && NeowRewardPatch.IsRunModifiersGetter(getter)))
@@ -208,6 +307,12 @@ internal static class GameCompatibility
 
     private static void VerifyAscension()
     {
+        var manager = typeof(RunManager);
+        RequireInOrder(manager, "InitializeNewRun", (typeof(ModifierModel), "OnRunCreated"), (manager, "ApplyAscensionEffects"));
+        RequireCalls(manager, "ApplyAscensionEffects", typeof(AscensionManager), "ApplyEffectsTo");
+        RequireCalls(manager, "InitializeSavedRun", typeof(ModifierModel), "OnRunLoaded");
+        RequireCalls(manager, nameof(RunManager.GenerateRooms), manager, nameof(RunManager.HasAscension));
+
         var effects = new[] { "None", "SwarmingElites", "WearyTraveler", "Poverty", "TightBelt", "AscendersBane",
             "Inflation", "Scarcity", "ToughEnemies", "DeadlyEnemies", "DoubleBoss" };
         for (var index = 0; index < effects.Length; index++)

@@ -25,7 +25,7 @@ public static class MultiplayerSelection
     public static event Action<StartRunLobby>? Changed;
     public static bool IsNetwork(StartRunLobby? lobby) => lobby?.NetService.Type is NetGameType.Host or NetGameType.Client;
     public static bool Supported(StartRunLobby lobby) => IsNetwork(lobby) && lobby.GameMode == GameMode.Standard;
-    public static bool Editable(StartRunLobby lobby) => Supported(lobby) && !IsClosed(lobby) && lobby.NetService.Type == NetGameType.Host && !Sessions.GetOrCreateValue(lobby).Starting;
+    public static bool Editable(StartRunLobby lobby) => ModEntry.Has(SelectFeature.Multiplayer) && Supported(lobby) && !IsClosed(lobby) && lobby.NetService.Type == NetGameType.Host && !Sessions.GetOrCreateValue(lobby).Starting;
     public static StartRunLobby? GetLobby(object screen) =>
         (AccessTools.Property(screen.GetType(), "Lobby")?.GetValue(screen) ?? AccessTools.Field(screen.GetType(), "_lobby")?.GetValue(screen)) as StartRunLobby;
     public static (ModelKey? Boss, ModelKey? Ancient) Choice(StartRunLobby lobby, int index)

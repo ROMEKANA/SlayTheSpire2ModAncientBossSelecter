@@ -36,6 +36,9 @@ public static class EncounterCatalog
             .ThenBy(x => x.Acts.FirstOrDefault()).ThenBy(x => Key(x.Model).StableKey, StringComparer.Ordinal)
             .Select(x => x.Model).ToArray();
 
+    internal static string Title(int index, EncounterModel model) => model.Title.GetFormattedText() + OriginSuffix(index, model);
+    internal static string Title(int index, AncientEventModel model) => model.Title.GetFormattedText() + OriginSuffix(index, model);
+
     public static string OriginSuffix(int index, AbstractModel model)
     {
         var acts = Origins(model);

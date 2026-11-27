@@ -6,6 +6,18 @@ public static class ProbeRules
     public static void ValidateSelection(IEnumerable<ModifierModel> modifiers, bool isCustom, GameMode mode, int players)
     {
         var models = modifiers.ToArray();
+        var hasAscension = models.Any(model => model is SelectAscensionSettings);
+        var hasEncounter = models.Any(model => model is SelectEncounterSettings);
+        if (hasAscension && !ModEntry.Has(SelectFeature.Ascension))
+            throw new InvalidOperationException("SelectMOD: この保存ランに必要な個別アセンションは現在のゲームで無効です。");
+        if (hasEncounter && !ModEntry.Has(SelectFeature.Encounters))
+            throw new InvalidOperationException("SelectMOD: この保存ランに必要なボス・エンシェント指定は現在のゲームで無効です。");
+        if (hasAscension || hasEncounter)
+        {
+            var modeFeature = players > 1 ? SelectFeature.Multiplayer : SelectFeature.Solo;
+            if (!ModEntry.Has(modeFeature))
+                throw new InvalidOperationException("SelectMOD: この保存ランに必要なプレイモードは現在のゲームで無効です。");
+        }
         var ascensions = models.OfType<SelectAscensionSettings>().ToArray();
         if (ascensions.Length > 0)
         {

@@ -11,7 +11,10 @@ namespace SelectMOD;
 public static class ModEntry
 {
     public const string Owner = "ROMEKANA.SelectMOD";
-    public static bool IsActive { get; private set; }
+    private static SelectFeature enabled;
+    public static bool IsActive => Has(SelectFeature.Core);
+    internal static bool Has(SelectFeature feature) => (enabled & feature) == feature;
+    internal static bool OwnsPatch(string owner) => owner == Owner || owner.StartsWith(Owner + ".", StringComparison.Ordinal);
     public static string ConfigDirectory
     {
         get
@@ -24,48 +27,67 @@ public static class ModEntry
         }
     }
 
-    public static void Initialize()
+    public static void Initialize() => InitializeFeatures(presentation: true);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static void InitializeFeatures(bool presentation)
     {
         if (IsActive) return;
         try
         {
-            GameCompatibility.Verify();
+            // Delay game/model discovery until the loader has registered this assembly.
+            enabled = GameCompatibility.Evaluate(offline: false, LogCompatibility, Activate, presentation);
+            var version = typeof(ModEntry).Assembly.GetName().Version?.ToString(3);
+            LogCompatibility($"INITIALIZED version={version} features={enabled}");
         }
         catch (Exception e)
         {
-            // Let the game loader mark the mod as failed before it discovers our save models.
-            try { WriteLog("COMPATIBILITY_FAILED " + e.GetBaseException().Message + " (" + e.Message + ")"); }
-            catch (Exception logError) { Console.Error.WriteLine("SelectMOD log failed: " + logError.Message); }
-            Console.Error.WriteLine("SelectMOD compatibility check failed: " + e);
+            ResetPatches();
+            enabled = SelectFeature.None;
+            LogCompatibility("INITIALIZATION_FAILED " + e.Message);
             throw;
         }
-
-        Activate();
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void Activate()
+    private static void Activate(GameCompatibility.Feature feature)
     {
-        var harmony = new Harmony(Owner);
+        var harmony = new Harmony(Owner + "." + feature.Id);
         try
         {
-            // Never touch ModelDb or its caches while the loader is still adding this assembly.
-            harmony.PatchAll(typeof(ModEntry).Assembly);
-            AscensionIcon.Install(harmony);
-            EncounterSelectionPanel.Install();
-            IsActive = true;
-            WriteLog("INITIALIZED version=0.11.2 normal/custom selectable ascension; host-owned multiplayer settings");
+            foreach (var patch in feature.Patches) harmony.CreateClassProcessor(patch).Patch();
+            if (feature.Id == SelectFeature.Panel) EncounterSelectionPanel.Install();
+            if (feature.Id == SelectFeature.Icons) AscensionIcon.Install(harmony);
         }
-        catch (Exception e)
+        catch
         {
-            IsActive = false;
-            EncounterSelectionPanel.Uninstall();
-            foreach (var method in Harmony.GetAllPatchedMethods().ToArray())
-                harmony.Unpatch(method, HarmonyPatchType.All, Owner);
-            WriteLog("INITIALIZATION_FAILED " + e.Message);
-            GD.PushError("SelectMOD初期化失敗: " + e.Message);
+            if (feature.Id == SelectFeature.Panel) EncounterSelectionPanel.Uninstall();
+            RemovePatches(harmony);
             throw;
         }
+    }
+
+    private static void ResetPatches()
+    {
+        if (Has(SelectFeature.Panel)) EncounterSelectionPanel.Uninstall();
+        var owners = Harmony.GetAllPatchedMethods().SelectMany(method => Harmony.GetPatchInfo(method)?.Owners.AsEnumerable() ?? Enumerable.Empty<string>())
+            .Where(OwnsPatch).Distinct().ToArray();
+        foreach (var owner in owners) RemovePatches(new Harmony(owner));
+    }
+
+    private static void RemovePatches(Harmony harmony)
+    {
+        foreach (var method in Harmony.GetAllPatchedMethods().ToArray())
+            if (Harmony.GetPatchInfo(method)?.Owners.Contains(harmony.Id) == true)
+                harmony.Unpatch(method, HarmonyPatchType.All, harmony.Id);
+    }
+
+    private static void LogCompatibility(string message)
+    {
+        try { WriteLog(message); }
+        catch (Exception logError) { Console.Error.WriteLine("SelectMOD log failed: " + logError.Message); }
+        if (message.StartsWith("COMPATIBILITY_FAILED", StringComparison.Ordinal) ||
+            message.StartsWith("INITIALIZATION_FAILED", StringComparison.Ordinal))
+            Console.Error.WriteLine("SelectMOD " + message);
     }
 
     public static int ReadNextValue()

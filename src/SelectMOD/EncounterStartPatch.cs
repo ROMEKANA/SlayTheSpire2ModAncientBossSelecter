@@ -14,7 +14,7 @@ internal static class EncounterStartPatch
     private static void Prefix(Player __0, bool __1, IReadOnlyList<ActModel> __2, ref IReadOnlyList<ModifierModel> __3,
         GameMode __5, int __7, DateTimeOffset? __8)
     {
-        if (!ModEntry.IsActive || !__1 || __5 != GameMode.Standard || __8 != null) return;
+        if (!ModEntry.Has(SelectFeature.Solo) || !__1 || __5 != GameMode.Standard || __8 != null) return;
         try
         {
             ModEntry.WriteLog("START_ENTER solo standard; character-screen draft");
@@ -22,21 +22,10 @@ internal static class EncounterStartPatch
                 throw new InvalidOperationException("SelectMOD: 新規開始に既存の選択設定が含まれています。");
             if (ModEntry.ReadSelectionDialog())
             {
-                __3 = AscensionPreference.Apply(__3, __7, AscensionPreference.Read());
-                var doubleBoss = __7 >= 10 && (__3.OfType<SelectAscensionSettings>().SingleOrDefault()?.Snapshot.Contains(10) ?? true);
-                if (!EncounterDraft.HasSelection(doubleBoss)) return;
-                var catalog = EncounterCatalog.Build(__2, __0.UnlockState);
-                // Bind index-based UI choices to the ACTUAL randomly selected Act IDs.
-                var rules = EncounterDraft.Snapshot(catalog, doubleBoss);
-                var changed = EncounterRules.HasChanges(rules);
-                ModEntry.WriteLog($"SELECTION_CAPTURED changed={changed} rules={EncounterRules.Encode(rules)}");
-                if (changed)
-                {
-                    var settings = (SelectEncounterSettings)ModelDb.Modifier<SelectEncounterSettings>().ToMutable();
-                    settings.SelectEncounterSchema = EncounterRules.Schema;
-                    settings.SelectEncounterRules = EncounterRules.Encode(rules);
-                    __3 = __3.Append(settings).ToArray();
-                }
+                if (ModEntry.Has(SelectFeature.Ascension))
+                    __3 = AscensionPreference.Apply(__3, __7, AscensionPreference.Read());
+                if (ModEntry.Has(SelectFeature.Encounters))
+                    __3 = SoloEncounterSelection.CaptureEncounters(__0, __2, __3, __7);
             }
         }
         catch (Exception e) { ModEntry.WriteLog("START_FAILED " + e); throw; }
@@ -46,5 +35,25 @@ internal static class EncounterStartPatch
     {
         try { var state = await original; ModEntry.WriteLog("START_COMPLETED"); return state; }
         catch (Exception e) { ModEntry.WriteLog("START_FAILED " + e); throw; }
+    }
+}
+
+internal static class SoloEncounterSelection
+{
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    internal static IReadOnlyList<ModifierModel> CaptureEncounters(Player player, IReadOnlyList<ActModel> acts,
+        IReadOnlyList<ModifierModel> modifiers, int level)
+    {
+        var doubleBoss = level >= 10 && (modifiers.OfType<SelectAscensionSettings>().SingleOrDefault()?.Snapshot.Contains(10) ?? true);
+        if (!EncounterDraft.HasSelection(doubleBoss)) return modifiers;
+        // Bind index-based choices to the actual, randomly selected Act IDs.
+        var rules = EncounterDraft.Snapshot(EncounterCatalog.Build(acts, player.UnlockState), doubleBoss);
+        var changed = EncounterRules.HasChanges(rules);
+        ModEntry.WriteLog($"SELECTION_CAPTURED changed={changed} rules={EncounterRules.Encode(rules)}");
+        if (!changed) return modifiers;
+        var settings = (SelectEncounterSettings)ModelDb.Modifier<SelectEncounterSettings>().ToMutable();
+        settings.SelectEncounterSchema = EncounterRules.Schema;
+        settings.SelectEncounterRules = EncounterRules.Encode(rules);
+        return modifiers.Append(settings).ToArray();
     }
 }

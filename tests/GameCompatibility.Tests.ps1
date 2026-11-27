@@ -31,8 +31,11 @@ try {
     $hashOnly = Join-Path $fixture 'hash-only'
     $api = Join-Path $fixture 'api'
     $route = Join-Path $fixture 'route'
+    $ascension = Join-Path $fixture 'ascension'
+    $core = Join-Path $fixture 'core'
     foreach ($case in @(@{ Directory = $normal; Change = '' },
-        @{ Directory = $api; Change = 'CHANGED_GAME_API' }, @{ Directory = $route; Change = 'CHANGED_GAME_ROUTE' })) {
+        @{ Directory = $api; Change = 'CHANGED_GAME_API' }, @{ Directory = $route; Change = 'CHANGED_GAME_ROUTE' },
+        @{ Directory = $ascension; Change = 'CHANGED_ASCENSION' }, @{ Directory = $core; Change = 'CHANGED_CORE' })) {
         & dotnet build $gameProject -c Release -t:Rebuild --nologo -o $case.Directory "-p:GameFixtureChange=$($case.Change)"
         if ($LASTEXITCODE -ne 0) { throw 'Could not compile game fixture.' }
     }
@@ -56,8 +59,10 @@ try {
     $checkDll = Join-Path $checkOutput 'SelectMOD.GameCheck.dll'
     foreach ($case in @(@{ Directory = $normal; Expected = 'GAME_CONTRACTS_PASSED'; Exit = 0 },
         @{ Directory = $hashOnly; Expected = 'GAME_CONTRACTS_PASSED'; Exit = 0 },
-        @{ Directory = $api; Expected = 'AllBossEncounters'; Exit = 1 },
-        @{ Directory = $route; Expected = 'no longer calls RunManager.SetUpNewMultiplayer'; Exit = 1 })) {
+        @{ Directory = $api; Expected = 'feature=Encounters:.*AllBossEncounters'; Exit = 0 },
+        @{ Directory = $route; Expected = 'feature=Multiplayer:.*no longer calls RunManager.SetUpNewMultiplayer'; Exit = 0 },
+        @{ Directory = $ascension; Expected = 'feature=Ascension:.*Scarcity cache odds'; Exit = 0 },
+        @{ Directory = $core; Expected = 'feature=Core:.*Neow.GenerateInitialOptions'; Exit = 1 })) {
         $log = @(& dotnet $checkDll $case.Directory $mod)
         if ($LASTEXITCODE -ne $case.Exit -or (($log -join "`n") -notmatch $case.Expected)) {
             throw "Unexpected compatibility result for $($case.Directory): $log"
@@ -81,31 +86,109 @@ context.Resolving += (_, name) =>
 var config = args[2];
 Environment.SetEnvironmentVariable("SELECTMOD_CONFIG_DIR", config);
 Directory.CreateDirectory(config);
-File.WriteAllText(Path.Combine(config, "config.json"), "user preferences");
+var prefs = Path.Combine(config, "config.json");
+const string original = """{"ProbeValue":42,"SelectionDialog":true,"Sentinel":"keep"}""";
+File.WriteAllText(prefs, original);
 var mod = context.LoadFromAssemblyPath(args[1]);
 var entry = mod.GetType("SelectMOD.ModEntry", throwOnError: true);
+var initialize = entry.GetMethod("InitializeFeatures", BindingFlags.Static | BindingFlags.NonPublic);
+var active = args[3] != "Core";
 try
 {
-    entry.GetMethod("Initialize").Invoke(null, null);
-    throw new Exception("An incompatible fixture initialized");
+    initialize.Invoke(null, [false]); // Gameplay startup uses the production code; the fixture has no Godot scene tree.
+    if (!active) throw new Exception("A core contract failure initialized");
 }
-catch (TargetInvocationException e) when (e.InnerException is InvalidOperationException) { }
+catch (TargetInvocationException e) when (!active && e.InnerException is InvalidOperationException) { }
 var harmony = context.LoadFromAssemblyPath(Path.Combine(gameDirectory, "0Harmony.dll")).GetType("HarmonyLib.Harmony");
 var patched = (IEnumerable<MethodBase>)harmony.GetMethod("GetAllPatchedMethods").Invoke(null, null);
-if ((bool)entry.GetProperty("IsActive").GetValue(null) || patched.Any() ||
-    !File.ReadAllText(Path.Combine(config, "selectmod.log")).Contains("COMPATIBILITY_FAILED") ||
-    File.ReadAllText(Path.Combine(config, "config.json")) != "user preferences" ||
-    Directory.GetFiles(config).Length != 2)
-    throw new Exception("Failed startup installed patches, changed preferences or omitted diagnostics");
+var originals = patched.ToArray();
+var log = File.ReadAllText(Path.Combine(config, "selectmod.log"));
+bool Enabled(string feature) => log.Contains("FEATURE_ENABLED feature=" + feature + Environment.NewLine);
+if ((bool)entry.GetProperty("IsActive").GetValue(null) != active ||
+    File.ReadAllText(prefs) != original || Directory.GetFiles(config).Length != 2)
+    throw new Exception("Startup status or preferences changed unexpectedly");
+if (args[3] != "None" && !log.Contains("COMPATIBILITY_FAILED feature=" + args[3]))
+    throw new Exception("The failed feature was not logged");
+if (!active)
+{
+    if (originals.Length != 0) throw new Exception("A core contract failure installed patches");
+    return;
+}
+if (!Enabled("Solo") || Enabled("Encounters") != (args[3] != "Encounters") ||
+    Enabled("Ascension") != (args[3] != "Ascension") || Enabled("Multiplayer") != (args[3] == "None"))
+    throw new Exception("The wrong features were enabled");
+bool Patched(string method) => originals.Any(original => original.Name == method);
+if (!Patched("StartNewSingleplayerRun") || Patched("GenerateRooms") != Enabled("Encounters") ||
+    Patched("HasLevel") != Enabled("Ascension") || Patched("HandleLobbyBeginRunMessage") != Enabled("Multiplayer"))
+    throw new Exception("Partial startup left the wrong Harmony patches");
+
+var game = context.LoadFromAssemblyPath(Path.Combine(gameDirectory, "sts2.dll"));
+var nGame = game.GetType("MegaCrit.Sts2.Core.Nodes.NGame");
+var model = game.GetType("MegaCrit.Sts2.Core.Models.ModifierModel");
+var act = game.GetType("MegaCrit.Sts2.Core.Models.ActModel");
+var player = Activator.CreateInstance(game.GetType("MegaCrit.Sts2.Core.Entities.Players.Player"));
+var mode = Enum.Parse(game.GetType("MegaCrit.Sts2.Core.Runs.GameMode"), "Standard");
+File.WriteAllText(Path.Combine(config, "ascension-mask.txt"), "1");
+var task = (Task)nGame.GetMethod("StartNewSingleplayerRun").Invoke(Activator.CreateInstance(nGame),
+    [player, true, Array.CreateInstance(act, 0), Array.CreateInstance(model, 0), "seed", mode, false, 5, null]);
+task.GetAwaiter().GetResult();
+var state = task.GetType().GetProperty("Result").GetValue(task);
+var models = (System.Collections.IEnumerable)state.GetType().GetProperty("Modifiers").GetValue(state);
+if (models.Cast<object>().Any(model => model.GetType().Name == "SelectAscensionSettings") != Enabled("Ascension"))
+    throw new Exception("Solo start applied the wrong ascension settings");
+
+if (!Enabled("Multiplayer"))
+{
+    var lobby = Activator.CreateInstance(game.GetType("MegaCrit.Sts2.Core.Multiplayer.Game.Lobby.StartRunLobby"));
+    var players = Activator.CreateInstance(typeof(List<>).MakeGenericType(player.GetType()));
+    var carrier = Activator.CreateInstance(mod.GetType("SelectMOD.SelectLobbySettings"));
+    var selected = Array.CreateInstance(model, 1);
+    selected.SetValue(carrier, 0);
+    var multiplayer = nGame.GetMethod("StartNewMultiplayerRun");
+    var instance = Activator.CreateInstance(nGame);
+    try
+    {
+        multiplayer.Invoke(instance, [players, lobby, true, Array.CreateInstance(act, 0), selected, "seed", 0, null]);
+        throw new Exception("A network marker survived disabled multiplayer admission");
+    }
+    catch (TargetInvocationException e) when (e.InnerException is InvalidOperationException) { }
+    if ((int)nGame.GetField("Calls").GetValue(instance) != 0)
+        throw new Exception("Disabled multiplayer admission entered the original start method");
+    var native = (Task)multiplayer.Invoke(instance,
+        [players, lobby, true, Array.CreateInstance(act, 0), Array.CreateInstance(model, 0), "seed", 0, null]);
+    native.GetAwaiter().GetResult();
+}
+if (args[3] is "Encounters" or "Ascension")
+{
+    var run = game.GetType("MegaCrit.Sts2.Core.Saves.SerializableRun");
+    var saved = Activator.CreateInstance(run);
+    var fixtureModifier = Activator.CreateInstance(game.GetType("MegaCrit.Sts2.Core.Saves.SerializedModifier"));
+    var disabled = mod.GetType(args[3] == "Encounters" ? "SelectMOD.SelectEncounterSettings" : "SelectMOD.SelectAscensionSettings");
+    var db = game.GetType("MegaCrit.Sts2.Core.Models.ModelDb");
+    fixtureModifier.GetType().GetProperty("Id").SetValue(fixtureModifier, db.GetMethod("GetId").MakeGenericMethod(disabled).Invoke(null, null));
+    fixtureModifier.GetType().GetProperty("Value").SetValue(fixtureModifier, Activator.CreateInstance(disabled));
+    ((System.Collections.IList)run.GetProperty("Modifiers").GetValue(saved)).Add(fixtureModifier);
+    try
+    {
+        state.GetType().GetMethod("FromSerializable").Invoke(null, [saved]);
+        throw new Exception("Save requiring disabled feature entered the game loader");
+    }
+    catch (TargetInvocationException e) when (e.InnerException is InvalidOperationException) { }
+    if ((int)state.GetType().GetField("Restores").GetValue(null) != 0)
+        throw new Exception("A save requiring a disabled feature was restored");
+}
+
 '@)
     $probeOutput = Join-Path $fixture 'probe-output'
     & dotnet build $probeDir -c Release --nologo -o $probeOutput
     if ($LASTEXITCODE -ne 0) { throw 'Startup fixture harness did not compile.' }
-    foreach ($candidate in @($api, $route)) {
-        & dotnet (Join-Path $probeOutput 'Probe.dll') $candidate $mod (Join-Path $candidate 'config')
-        if ($LASTEXITCODE -ne 0) { throw 'Incompatible fixture mutated startup state.' }
+    foreach ($case in @(@{ Directory = $hashOnly; Disabled = 'None' },
+        @{ Directory = $api; Disabled = 'Encounters' }, @{ Directory = $route; Disabled = 'Multiplayer' },
+        @{ Directory = $ascension; Disabled = 'Ascension' }, @{ Directory = $core; Disabled = 'Core' })) {
+        & dotnet (Join-Path $probeOutput 'Probe.dll') $case.Directory $mod (Join-Path $case.Directory 'config') $case.Disabled
+        if ($LASTEXITCODE -ne 0) { throw "Unexpected startup behavior for $($case.Disabled)." }
     }
-    Write-Host 'PASS: one MOD binary accepts a changed game hash and rejects a changed API or multiplayer call route before patching or changing preferences.'
+    Write-Host 'PASS: same MOD binary keeps compatible features, leaves native starts alone and blocks saves/packets that require disabled functionality.'
 } finally {
     Pop-Location
     Remove-Item -LiteralPath $fixture -Recurse -Force

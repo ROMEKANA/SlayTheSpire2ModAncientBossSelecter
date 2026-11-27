@@ -99,7 +99,9 @@ internal static class SoloNewGuard
 {
     private static void Prefix(RunManager __instance, RunState __0, out object? __state)
     {
-        __state = null; ProbeRules.ValidateRun(__0); __state = EncounterRuntime.Prepare(__instance, __0);
+        __state = null;
+        ProbeRules.ValidateRun(__0);
+        if (ModEntry.Has(SelectFeature.Encounters)) __state = EncounterRuntime.Prepare(__instance, __0);
     }
     private static Exception? Finalizer(RunManager __instance, object? __state, Exception? __exception)
     {
@@ -119,8 +121,18 @@ internal static class EncounterGeneratePatch
 [HarmonyPatch(typeof(RunManager), nameof(RunManager.CleanUp))]
 internal static class EncounterCleanupPatch
 {
-    private static Exception? Finalizer(RunManager __instance, Exception? __exception) { EncounterRuntime.Release(__instance); MultiplayerSelection.Clear(__instance); return __exception; }
+    private static Exception? Finalizer(RunManager __instance, Exception? __exception) { EncounterRuntime.Release(__instance); return __exception; }
 }
+[HarmonyPatch(typeof(RunManager), nameof(RunManager.CleanUp))]
+internal static class MultiplayerRunCleanupPatch
+{
+    private static Exception? Finalizer(RunManager __instance, Exception? __exception)
+    {
+        MultiplayerSelection.Clear(__instance);
+        return __exception;
+    }
+}
+
 [HarmonyPatch(typeof(RunManager), nameof(RunManager.SetUpReplay))]
 internal static class EncounterReplayGuard
 {

@@ -10,14 +10,16 @@ internal static class AscensionIcon
     private static Texture2D? encounterIcon;
     internal static void Install(Harmony harmony)
     {
-        // Optional presentation hook. A renamed getter must not prevent gameplay startup.
-        var getter = AccessTools.PropertyGetter(typeof(ModifierModel), "Icon");
-        if (getter == null || getter.ReturnType != typeof(Texture2D))
-        {
-            ModEntry.WriteLog("ASCENSION_ICON unavailable: no Texture2D Icon getter");
-            return;
-        }
+        var getter = Target();
         harmony.Patch(getter, prefix: new HarmonyMethod(typeof(AscensionIcon), nameof(GetIcon)));
+    }
+
+    internal static System.Reflection.MethodInfo Target()
+    {
+        var getter = AccessTools.PropertyGetter(typeof(ModifierModel), "Icon");
+        if (getter is not { IsStatic: false } || getter.ReturnType != typeof(Texture2D) || getter.GetMethodBody() == null)
+            throw new MissingMethodException("ModifierModel.Icon no longer has a managed Texture2D getter");
+        return getter;
     }
 
     private static bool GetIcon(ModifierModel __instance, ref Texture2D __result)

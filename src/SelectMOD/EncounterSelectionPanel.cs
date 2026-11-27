@@ -10,7 +10,7 @@ public static class EncounterSelectionPanel
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Node, PanelContainer> Panels = new();
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Node, Action> Refreshers = new();
     public static void Refresh(Control screen) { Attach(screen); if (Refreshers.TryGetValue(screen, out var refresh)) refresh(); }
-    private static readonly string[] Screens = [
+    internal static readonly string[] Screens = [
         "MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect.NCharacterSelectScreen",
         "MegaCrit.Sts2.Core.Nodes.Screens.CustomRun.NCustomRunScreen"
     ];
@@ -36,8 +36,12 @@ public static class EncounterSelectionPanel
         if (Panels.TryGetValue(screen, out _)) return;
         try
         {
-            if (!ModEntry.ReadSelectionDialog() && !MultiplayerSelection.IsNetwork(MultiplayerSelection.GetLobby(screen))) return;
-            var catalog = EncounterCatalog.BuildOptions();
+            var network = MultiplayerSelection.IsNetwork(MultiplayerSelection.GetLobby(screen));
+            if (network ? !ModEntry.Has(SelectFeature.Multiplayer) :
+                !ModEntry.Has(SelectFeature.Solo) || !ModEntry.ReadSelectionDialog()) return;
+            var catalog = ModEntry.Has(SelectFeature.Encounters) ? EncounterCatalog.BuildOptions() : [];
+            var ascension = ModEntry.Has(SelectFeature.AscensionPanel);
+            if (catalog.Length == 0 && !ascension) return;
             var panel = new PanelContainer {
                 Name = "SelectMODSelectionPanel", AnchorLeft = 0.075f, AnchorRight = 0.355f,
                 AnchorTop = 0.06f, AnchorBottom = 0.06f, OffsetBottom = 0, ZIndex = 50
@@ -63,8 +67,9 @@ public static class EncounterSelectionPanel
             void UpdateStatus()
             {
                 var changed = catalog.Any(a => CurrentChoice(screen, a.Index) != (null, null));
-                changed |= DoubleBossEnabled(screen) && CurrentSecond(screen) != null;
-                toggle.Text = (expanded ? "▼ " : "▶ ") + "SelectMOD設定（" + (changed ? "指定あり" : "ランダム") + "）";
+                changed |= catalog.Length > 0 && DoubleBossEnabled(screen) && CurrentSecond(screen) != null;
+                var status = catalog.Length == 0 ? "" : changed ? "（指定あり）" : "（ランダム）";
+                toggle.Text = (expanded ? "▼ " : "▶ ") + "SelectMOD設定" + status;
             }
             void ApplyHeight()
             {
@@ -81,11 +86,11 @@ public static class EncounterSelectionPanel
                 UpdateStatus();
                 ModEntry.WriteLog($"SELECTION_PANEL_TOGGLE expanded={expanded}");
             };
-            AscensionPanel.Add(screen, list, refresh);
+            if (ascension) AscensionPanel.Add(screen, list, refresh);
             foreach (var act in catalog)
             {
-                string BossTitle(EncounterModel m) => m.Title.GetFormattedText() + EncounterCatalog.OriginSuffix(act.Index, m);
-                AddChoice(screen, list, $"Act {act.Index + 1} エンシェント", act.Index, false, act.Ancients, m => m.Title.GetFormattedText() + EncounterCatalog.OriginSuffix(act.Index, m), controls, refresh, UpdateStatus);
+                string BossTitle(EncounterModel m) => EncounterCatalog.Title(act.Index, m);
+                AddChoice(screen, list, $"Act {act.Index + 1} エンシェント", act.Index, false, act.Ancients, m => EncounterCatalog.Title(act.Index, m), controls, refresh, UpdateStatus);
                 AddChoice(screen, list, $"Act {act.Index + 1} 主ボス", act.Index, true, act.Bosses, BossTitle, controls, refresh, UpdateStatus);
                 if (act.Index == 2)
                     AddChoice(screen, list, "Act 3 副ボス", 2, true, act.Bosses, BossTitle, controls, refresh, UpdateStatus, second: true);
@@ -95,10 +100,18 @@ public static class EncounterSelectionPanel
                 try { var lobby = MultiplayerSelection.GetLobby(screen); if (MultiplayerSelection.IsNetwork(lobby)) MultiplayerSelection.Reset(lobby!); else EncounterDraft.Reset(); foreach (var control in controls) control.Select(0); UpdateStatus(); }
                 catch (Exception e) { ModEntry.Reject(e.Message); }
             };
-            content.AddChild(reset); margin.AddChild(body); panel.AddChild(margin);
+            if (catalog.Length > 0) content.AddChild(reset);
+            margin.AddChild(body); panel.AddChild(margin);
             // Theme overrides do not propagate from a Panel to child controls.
             SetFonts(panel);
-            void RefreshView() { foreach (var sync in refresh) sync(); reset.Disabled = !CanEdit(screen); UpdateStatus(); }
+            void RefreshView()
+            {
+                var networkLobby = MultiplayerSelection.IsNetwork(MultiplayerSelection.GetLobby(screen));
+                panel.Visible = networkLobby ? ModEntry.Has(SelectFeature.Multiplayer) : ModEntry.Has(SelectFeature.Solo);
+                foreach (var sync in refresh) sync();
+                reset.Disabled = !CanEdit(screen);
+                UpdateStatus();
+            }
             Refreshers.Add(screen, RefreshView);
             screen.VisibilityChanged += () => { if (screen.IsVisibleInTree()) RefreshView(); };
             void LobbyChanged(MegaCrit.Sts2.Core.Multiplayer.Game.Lobby.StartRunLobby lobby) { if (ReferenceEquals(lobby, MultiplayerSelection.GetLobby(screen))) RefreshView(); }
@@ -126,7 +139,9 @@ public static class EncounterSelectionPanel
         if (lobby == null || lobby.GameMode != MegaCrit.Sts2.Core.Runs.GameMode.Standard) return false;
         var network = MultiplayerSelection.IsNetwork(lobby);
         var level = network ? MultiplayerSelection.PreviewLevel(lobby) ?? lobby.Ascension : lobby.Ascension;
-        return level >= 10 && ((network ? MultiplayerSelection.Mask(lobby) : AscensionPreference.Read()) & 512) != 0;
+        var mask = !ModEntry.Has(SelectFeature.Ascension) ? AscensionSettings.All :
+            network ? MultiplayerSelection.Mask(lobby) : AscensionPreference.Read();
+        return level >= 10 && (mask & 512) != 0;
     }
 
     private static ModelKey? CurrentSecond(Control screen)
@@ -138,7 +153,7 @@ public static class EncounterSelectionPanel
     private static bool CanEdit(Control screen)
     {
         var lobby = MultiplayerSelection.GetLobby(screen);
-        return !MultiplayerSelection.IsNetwork(lobby) || MultiplayerSelection.Editable(lobby!);
+        return MultiplayerSelection.IsNetwork(lobby) ? MultiplayerSelection.Editable(lobby!) : ModEntry.Has(SelectFeature.Solo);
     }
     private static void AddChoice<T>(Control screen, VBoxContainer list, string label, int index, bool boss, T[] candidates, Func<T, string> title,
         List<OptionButton> controls, List<Action> refresh, Action update, bool second = false) where T : AbstractModel

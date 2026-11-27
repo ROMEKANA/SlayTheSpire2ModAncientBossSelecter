@@ -327,7 +327,9 @@ try
 finally
 {
     EncounterSelectionPanel.Uninstall();
-    foreach (var method in Harmony.GetAllPatchedMethods().ToArray()) harmony.Unpatch(method, HarmonyPatchType.All, ModEntry.Owner);
+    foreach (var method in Harmony.GetAllPatchedMethods().ToArray())
+        foreach (var owner in Harmony.GetPatchInfo(method)!.Owners.Where(ModEntry.OwnsPatch).ToArray())
+            harmony.Unpatch(method, HarmonyPatchType.All, owner);
     Environment.SetEnvironmentVariable("SELECTMOD_CONFIG_DIR", null); Directory.Delete(dir, true);
 }
 static class TestAccess { public static EncounterModel BossEncounterForTest(this ActModel act) => act.GetRoomsDebug().Boss; }

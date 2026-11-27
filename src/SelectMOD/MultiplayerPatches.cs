@@ -87,6 +87,20 @@ internal static class MultiplayerLobbyCleanupPatch
 [HarmonyPatch(typeof(NGame), nameof(NGame.StartNewMultiplayerRun), new[] {
     typeof(List<Player>), typeof(StartRunLobby), typeof(bool), typeof(IReadOnlyList<ActModel>),
     typeof(IReadOnlyList<ModifierModel>), typeof(string), typeof(int), typeof(DateTimeOffset?) })]
+internal static class IncompatibleMultiplayerGuard
+{
+    [HarmonyPriority(Priority.First)]
+    private static void Prefix(IReadOnlyList<ModifierModel> __4)
+    {
+        if (!ModEntry.Has(SelectFeature.Multiplayer) &&
+            __4.Any(model => model is SelectLobbySettings or SelectEncounterSettings or SelectAscensionSettings))
+            throw new InvalidOperationException("SelectMOD: 現在のゲームではマルチの選択設定を適用できません。");
+    }
+}
+
+[HarmonyPatch(typeof(NGame), nameof(NGame.StartNewMultiplayerRun), new[] {
+    typeof(List<Player>), typeof(StartRunLobby), typeof(bool), typeof(IReadOnlyList<ActModel>),
+    typeof(IReadOnlyList<ModifierModel>), typeof(string), typeof(int), typeof(DateTimeOffset?) })]
 internal static class MultiplayerStartPatch
 {
     private static void Prefix(List<Player> __0, StartRunLobby __1, bool __2, IReadOnlyList<ActModel> __3,

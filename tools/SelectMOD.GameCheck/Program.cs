@@ -12,8 +12,8 @@ try
     var mod = context.LoadFromAssemblyPath(Path.GetFullPath(args[1]));
     var check = mod.GetType("SelectMOD.GameCompatibility", throwOnError: true)!
         .GetMethod("Verify", BindingFlags.NonPublic | BindingFlags.Static)!;
-    check.Invoke(null, [true]);
-    Console.WriteLine("GAME_CONTRACTS_PASSED (static metadata and call routes)");
+    var features = check.Invoke(null, [true]);
+    Console.WriteLine($"GAME_CONTRACTS_PASSED (static metadata and call routes) features={features}");
     return 0;
 }
 catch (Exception e)

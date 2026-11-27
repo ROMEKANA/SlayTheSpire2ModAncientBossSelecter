@@ -287,8 +287,7 @@ internal static class MultiplayerTests
         Environment.SetEnvironmentVariable("SELECTMOD_CONFIG_DIR", config);
         File.WriteAllText(Path.Combine(config, "config.json"), "{\"SelectionDialog\":false}");
         Install(request.Catalog);
-        new Harmony(ModEntry.Owner).PatchAll(typeof(ModEntry).Assembly);
-        typeof(ModEntry).GetProperty(nameof(ModEntry.IsActive))!.SetValue(null, true);
+        ModEntry.InitializeFeatures(presentation: false);
         // Deliberately different local defaults, with the local UI disabled.
         EncounterDraft.Set(0, true, null);
         var lobby = Lobby(NetGameType.Client, request.Players.Length); var game = new NGame();

@@ -1,5 +1,11 @@
 # SelectMOD handoff
 
+## Current release 0.12.0
+
+The game-build report on main identifies assembly 0.1.0.0 with SHA-256 `DDCEB87905B6096DEB7BE975922E24A53992453675DF26DF545B1C46B1826C5D`. The report comes from the owner's actual game. Run `.\scripts\Publish-Workshop.ps1 -PrepareOnly` from the Windows checkout to compile and check that installed DLL. The publish command in the README uploads the two-file package to the saved Workshop ID.
+
+`FEATURE_ENABLED` and `COMPATIBILITY_FAILED` identify available functionality and the failed contract. The `GameCompatibility` plan controls API/route inspection and startup. Save guards and Neow are shared prerequisites. Solo can continue with either encounters or independent ascension. Network synchronization needs both mechanics for the existing peer contract. The native game build, loader, and Steam upload remain owner acceptance steps.
+
 ## Resume here — 2026-11-20 JST
 
 The owner paused development at standalone **0.11.2**, implemented on main at `fe3aa2f`. Fetch main and compare the current HEAD and manifest with that baseline before editing. There is no queued feature or scheduled upload. Follow the new request. Read [project rules](../AGENTS.md) and the [Japanese README](../README.md) for owner-facing commands. Paths below are relative to the repository root.

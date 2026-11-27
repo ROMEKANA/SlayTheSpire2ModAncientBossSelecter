@@ -64,6 +64,7 @@ internal static class AscensionPanel
         {
             var lobby = MultiplayerSelection.GetLobby(screen);
             var network = MultiplayerSelection.IsNetwork(lobby);
+            box.Visible = network ? ModEntry.Has(SelectFeature.Multiplayer) : ModEntry.Has(SelectFeature.Solo);
             var level = lobby?.Ascension ?? 0;
             if (network && !MultiplayerSelection.Editable(lobby!) && MultiplayerSelection.PreviewLevel(lobby!) is int preview)
                 level = preview;
